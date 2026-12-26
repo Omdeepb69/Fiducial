@@ -35,6 +35,12 @@ class AppTest {
     @Test fun `a link survives being saved`() { val l = Link("https://10.0.0.2:7443", "t", "ab", "Desk", setOf("read", "edit")); assertEquals(l, Link.of(l.json())); assertFalse(l.may("hardware")) }
     @Test fun `a drawing keeps its nets and tap targets`() { val s = Scene(JSONObject("""{"box":{"x1":0,"y1":0,"x2":10,"y2":10},"prims":[{"k":"line","role":"track:F.Cu","pts":[0,0,5,5],"w":0.2,"net":"a"},{"k":"circle","role":"via","x":5,"y":5,"r":0.3,"net":"a","fill":true},{"k":"text","role":"silk:F","x":1,"y":1,"s":"R1","size":1}],"hits":[{"id":"r","ref":"R1","x1":1,"y1":1,"x2":2,"y2":2}]}""")); assertEquals(2, s.layers.size); assertTrue(s.layers.values.all { "a" in it.byNet }); assertEquals("R1", s.words[0].s); assertEquals("R1", s.hits[0].ref) }
 
+    @Test fun `sync moves only what changed and never sends a deleted board back`() {
+        val seen = mapOf("same" to Seen(3, 7), "mine" to Seen(3, 7), "theirs" to Seen(3, 7), "both" to Seen(3, 7), "gone here" to Seen(1, 1), "gone there" to Seen(1, 1))
+        assertEquals(mapOf("mine" to Move.Push, "theirs" to Move.Pull, "both" to Move.Both, "new here" to Move.Push, "new there" to Move.Pull, "unknown" to Move.Both), plan(mapOf("same" to 3, "mine" to 4, "theirs" to 3, "both" to 5, "gone there" to 2, "new here" to 1, "unknown" to 1), mapOf("same" to 7, "mine" to 7, "theirs" to 8, "both" to 9, "gone here" to 2, "new there" to 1, "unknown" to 4), seen))
+    }
+    @Test fun `two copies are compared by content`() { val a = JSONObject("{\"x\":1,\"y\":[1,{\"z\":null}]}"); assertTrue(same(a, JSONObject("{\"y\":[1.0,{\"z\":null}],\"x\":1.0}"))); assertFalse(same(a, JSONObject("{\"x\":1,\"y\":[1,{\"z\":0}]}"))) }
+
     private fun settle(ms: Long = 1500) { val end = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < end) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS); Thread.sleep(8) } }
     private fun shot(v: View, name: String, dir: File) { val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b)); File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
     private fun <T> net(f: suspend () -> T): T = runBlocking(Dispatchers.IO) { withTimeout(20000) { f() } }
@@ -51,10 +57,10 @@ class AppTest {
         for ((n, m) in listOf("solid" to solid.solid, "clear" to solid.clear)) { val b = java.nio.ByteBuffer.allocate(m.n * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN); b.asFloatBuffer().put(m.buffer()); File(dir, "$n.bin").writeBytes(b.array()) }; File(dir, "face.png").outputStream().use { solid.face.compress(Bitmap.CompressFormat.PNG, 100, it) }
         File(dir, "solid.json").writeText(JSONObject().put("w", solid.w).put("h", solid.h).put("m", org.json.JSONArray(camera(solid.w, solid.h, 1f, -0.5f, 0.85f, 1f).map { it.toDouble() })).put("pv", PART_V).put("pf", PART_F).put("fv", FACE_V).put("ff", FACE_F).toString())
 
-        val a = Robolectric.buildActivity(ComponentActivity::class.java).setup().get(); a.setContent { Theme(false) { Shell() } }; settle(300); val v = a.window.decorView; shot(v, "connect", dir)
+        val a = Robolectric.buildActivity(ComponentActivity::class.java).setup().get(); Core.top(Screen.Connect); a.setContent { Theme(false) { Shell() } }; settle(300); val v = a.window.decorView; shot(v, "connect", dir)
         Core.visible = true; Core.connect(link, keep = false); settle(2500); assertTrue("live connection", Core.online); shot(v, "boards", dir)
         val project = review.getString("project")
-        for (tab in listOf("circuit", "board", "checks", "results", "code", "ask", "talk")) { Core.top(Screen.Project(id, tab)); settle(if (tab == "results") 3000 else 1600); shot(v, tab, dir) }
+        for (tab in listOf("circuit", "board", "checks", "results", "code", "files", "ask", "talk")) { Core.top(Screen.Project(id, tab)); settle(if (tab == "results") 3000 else 1600); shot(v, tab, dir) }
         // Touch the biggest part of the board, with the finger, and expect its pins.
         Core.top(Screen.Project(id, "board")); settle(); val sc = net { Scene(api.get("/projects/$id/scene/board")) }; val hit = sc.hits.maxBy { it.box.width() * it.box.height() }; val top = 96 * 2f; val h = v.height - top; val k = fit(sc.box, v.width.toFloat(), h); val x = v.width / 2 + (hit.box.centerX() - sc.box.centerX()) * k; val y = top + h / 2 + (hit.box.centerY() - sc.box.centerY()) * k
         val t = android.os.SystemClock.uptimeMillis(); v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x, y, 0)); settle(60); v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 60, android.view.MotionEvent.ACTION_UP, x, y, 0)); settle(); shot(v, "touched", dir)

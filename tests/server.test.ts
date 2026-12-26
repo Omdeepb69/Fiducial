@@ -80,3 +80,18 @@ test('a hosted server keeps accounts apart', async () => {
     assert.equal((await A('POST', `/projects/${pid}/publish`, { visibility: 'public' })).status, 400); await A('POST', `/projects/${pid}/publish`, { visibility: 'public', license: 'CERN-OHL-P-2.0' }); assert.equal((await B('GET', '/community')).data.length, 1); const f = (await B('POST', `/projects/${pid}/fork`, {})).data.project; assert.equal((await A('GET', `/projects/${f}`)).status, 404); assert.equal((await A('POST', '/hardware/open', { path: '/dev/ttyUSB0' })).status, 403)
   } finally { await h.close(); rmSync(d2, { recursive: true, force: true }) }
 })
+
+test('a project travels to another device and back without losing anything', async () => {
+  const other = mkdtempSync(join(tmpdir(), 'fiducial-')), o = await start({ port: 0, dataDir: other, quiet: true }); let jar = ''
+  const there = async (method: string, path: string, body?: unknown) => { const r = await fetch(o.url + '/api' + path, { method, headers: { ...(jar ? { Cookie: jar } : {}), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); const c = r.headers.get('set-cookie'); if (c) jar = c.split(';')[0]; return { status: r.status, data: await r.json() } }
+  try {
+    await there('GET', '/session'); const made = (await call('POST', '/projects', { brief: 'An Arduino weather station with temperature and humidity' })).data.project
+    await call('POST', `/projects/${made}/firmware/generate`, {}); await call('POST', `/projects/${made}/ops`, { ops: [{ op: 'set_meta', patch: { notes: 'Bench supply only' } }, { op: 'set_enclosure', patch: { enabled: true, wall: 2.4 } }, { op: 'add_reference', reference: { id: 'r1', title: 'SHT4x datasheet', url: 'https://sensirion.com/sht4x', note: '', components: [] } }] })
+    await call('POST', `/projects/${made}/layout`, { mode: 'full', seed: 1 }); const mine = (await call('GET', `/projects/${made}`)).data.project, same = (p: Record<string, unknown>) => { const { rev: _, updated: __, ...x } = p; void _; void __; return x }
+    const first = await there('PUT', `/sync/${made}`, { project: mine, from: 'Phone' }); assert.equal(first.data.rev, 1, first.data.error); assert.deepEqual(same((await there('GET', `/projects/${made}`)).data.project), same(mine))
+    assert.deepEqual((await there('GET', '/sync')).data.map((p: { id: string; rev: number }) => [p.id, p.rev]), [[made, 1]])
+    assert.equal((await there('PUT', `/sync/${made}`, { project: { ...mine, name: 'Renamed' }, base: 1, from: 'Phone' })).data.rev, 2); assert.equal((await there('PUT', `/sync/${made}`, { project: mine, base: 1 })).status, 409, 'an old copy never replaces a newer one')
+    const copy = await there('POST', '/projects/import', { project: mine }); assert.equal(copy.status, 200, copy.data.error); const got = same((await there('GET', `/projects/${copy.data.project}`)).data.project); assert.deepEqual({ ...got, id: made }, same(mine), 'a routed project file opens again')
+    const bad = structuredClone(mine); bad.nets[Object.keys(bad.nets)[0]].pins.push(['nothing', '1']); assert.notEqual((await there('PUT', `/sync/${made}`, { project: bad, base: 2 })).status, 200); assert.equal((await there('GET', `/projects/${made}`)).data.project.rev, 2)
+  } finally { await o.close(); rmSync(other, { recursive: true, force: true }) }
+})

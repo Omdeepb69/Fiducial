@@ -6,6 +6,7 @@ packages/server    HTTP, live updates, storage, worker threads, hardware, AI, ph
 packages/mcp       the same tools over MCP
 apps/web           React studio and web platform
 apps/desktop       Electron window that runs the server as a child process
+packages/phone     the same engine, built to run inside the Android app
 apps/android       Kotlin and Compose
 data               the part library
 ```

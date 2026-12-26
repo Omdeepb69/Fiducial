@@ -1,18 +1,17 @@
-import { DatabaseSync } from 'node:sqlite'
-import { inflateSync } from 'node:zlib'
+import { inflate, openLibrary, type Database } from './platform.ts'
 import type { Footprint, PartDef } from '../../core/src/types.ts'
 import type { Library } from '../../core/src/compose.ts'
 import { enrich } from '../../core/src/specs.ts'
 
 export interface PartHit { id: string; name: string; lib: string; description: string; footprint: string; datasheet: string; pins: number }
 
-const read = <T>(b: unknown): T => JSON.parse(inflateSync(b as Uint8Array).toString()) as T
+const read = <T>(b: unknown): T => JSON.parse(inflate(b)) as T
 
 export class PartLibrary implements Library {
-  readonly db: DatabaseSync
+  readonly db: Database
   private parts = new Map<string, PartDef>()
   private fps = new Map<string, Footprint>()
-  constructor(path: string) { this.db = new DatabaseSync(path, { readOnly: true }) }
+  constructor(path: string) { this.db = openLibrary(path) }
 
   part(id: string): PartDef | undefined {
     const hit = this.parts.get(id); if (hit) return hit

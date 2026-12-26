@@ -13,7 +13,7 @@ gh workflow run release.yml -f bump=patch
 | `major` | 1.0.0 | a change that breaks older projects or phones |
 | `current` | 0.1.0 | the number already in `package.json`, if it has no release yet |
 
-The workflow runs every test, builds the downloads, and tries them: the `.deb` is installed on Ubuntu and the zip unpacked on Windows, and each designs a board. The APK is installed in an Android emulator, paired over TLS, and used to approve a change. If any of this fails, nothing is published and no version is used up. If it all passes, the workflow commits the new number, tags it and publishes the release.
+The workflow runs every test, builds the downloads, and tries them: the `.deb` is installed on Ubuntu and the zip unpacked on Windows, and each designs a board. The APK is installed in an Android emulator, designs a board there with the network switched off, is paired over TLS, approves a change and syncs both ways. If any of this fails, nothing is published and no version is used up. If it all passes, the workflow commits the new number, tags it and publishes the release.
 
 `package.json` holds the version. The server, the MCP server, the desktop app and the Android app all read it from there, so never write it anywhere else.
 

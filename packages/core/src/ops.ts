@@ -5,7 +5,7 @@ export type Op =
   | { op: 'add_component'; component: Component; part?: PartDef; footprint?: Footprint }
   | { op: 'remove_component'; id: string }
   | { op: 'update_component'; id: string; patch: Partial<Omit<Component, 'id'>>; part?: PartDef; footprint?: Footprint }
-  | { op: 'connect'; net: string; pins: PinRef[]; cls?: string; volts?: number }
+  | { op: 'connect'; net: string; pins: PinRef[]; cls?: string; volts?: number; /** Id for a net this creates, so copper drawn on it still fits. */ id?: string }
   | { op: 'disconnect'; pins: PinRef[] }
   | { op: 'update_net'; id: string; patch: Partial<Pick<Net, 'name' | 'cls' | 'volts'>> }
   | { op: 'set_meta'; patch: Partial<Pick<Project, 'name' | 'description' | 'notes'>> }
@@ -140,7 +140,7 @@ function applyOne(p: Project, o: Op) {
         for (const q of part.pins) if (q !== m && q.x === m.x && q.y === m.y && q.name === m.name && !pins.some(r => r[0] === id && r[1] === q.num)) pins.push([id, q.num])
       }
       let n = netByName(p, o.net)
-      if (!n) { const id = uid('n'); n = p.nets[id] = { id, name: o.net, cls: o.cls ?? 'Default', pins: [] } }
+      if (!n) { const id = o.id && /^[\w-]{1,40}$/.test(o.id) && !Object.hasOwn(p.nets, o.id) ? o.id : uid('n'); n = p.nets[id] = { id, name: o.net, cls: o.cls ?? 'Default', pins: [] } }
       detach(p, pins)
       n.pins.push(...pins)
       if (o.cls) n.cls = o.cls

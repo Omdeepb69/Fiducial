@@ -1,6 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { deflateSync, inflateSync } from 'node:zlib'
+import { deflate, inflate, openCache, type Cache } from './platform.ts'
 import type { Footprint, Provenance } from '../../core/src/types.ts'
 
 export interface Mesh { color: [number, number, number]; positions: number[]; indices: number[] }
@@ -26,10 +24,10 @@ export function parseVrml(src: string): Mesh[] {
 export class ModelStore {
   private mem = new Map<string, Model | null>()
   private busy = new Map<string, Promise<Model | null>>()
-  private dir: string
-  constructor(dir: string) { this.dir = dir; mkdirSync(dir, { recursive: true }) }
-  private file(id: string) { return join(this.dir, id.replace(/[^\w.-]+/g, '_') + '.json.z') }
-  cached(id: string): Model | null | undefined { if (this.mem.has(id)) return this.mem.get(id); const f = this.file(id); if (!existsSync(f)) return undefined; const m = JSON.parse(inflateSync(readFileSync(f)).toString()) as Model; this.mem.set(id, m); return m }
+  private dir: Cache
+  constructor(dir: string) { this.dir = openCache(dir) }
+  private file(id: string) { return id.replace(/[^\w.-]+/g, '_') + '.json.z' }
+  cached(id: string): Model | null | undefined { if (this.mem.has(id)) return this.mem.get(id); const f = this.dir.read(this.file(id)); if (!f) return undefined; const m = JSON.parse(inflate(f)) as Model; this.mem.set(id, m); return m }
 
   /** Null means the library has no model for this footprint. A network failure throws, so it is not remembered as "missing". */
   async get(fp: Footprint): Promise<Model | null> {
@@ -46,7 +44,7 @@ export class ModelStore {
     const meshes = parseVrml(await r.text()); if (!meshes.length) { this.mem.set(fp.id, null); return null }
     let height = 0; for (const m of meshes) for (let i = 2; i < m.positions.length; i += 3) height = Math.max(height, m.positions[i])
     const model: Model = { footprint: fp.id, meshes, height: Math.round(height * 100) / 100, provenance: { confidence: 'library', source: 'KiCad packages3D 9.0.0', url } }
-    writeFileSync(this.file(fp.id), deflateSync(JSON.stringify(model))); this.mem.set(fp.id, model); return model
+    this.dir.write(this.file(fp.id), deflate(JSON.stringify(model))); this.mem.set(fp.id, model); return model
   }
   heights(ids: string[]): Record<string, number> { const o: Record<string, number> = {}; for (const i of ids) { const m = this.cached(i); if (m) o[i] = m.height } return o }
 }

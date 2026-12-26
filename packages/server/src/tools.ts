@@ -16,7 +16,7 @@ import type { Research } from './research.ts'
 import type { Builder } from './build.ts'
 import type { Hardware } from './hardware.ts'
 
-export interface Services { store: Store; lib: PartLibrary; pool: Pool; models: ModelStore; research: Research; builder: Builder; hardware?: Hardware; changed(project: string): void }
+export interface Services { store: Store; lib: PartLibrary; pool: Pool; models: ModelStore; research: Research; builder?: Builder; hardware?: Hardware; changed(project: string, by?: string): void }
 
 /** Edits collect in a working copy. Nothing reaches the project until a person approves the resulting proposal. */
 export class Draft {
@@ -91,7 +91,7 @@ export const TOOLS: Tool[] = [
   tool('generate_firmware', 'edit', 'Write starting firmware for exactly the parts on the board, with pins taken from the schematic.', {}, (_, c) => { const d = need(c), o = generateFirmware(d.project); if (!o.length) throw new Error('There is no supported microcontroller in this design'); d.apply(o); return Object.keys(d.project.firmware.files) }),
   tool('sync_pins', 'edit', 'Rewrite pins.h from the schematic without touching other code.', {}, (_, c) => { const d = need(c); d.apply(syncPins(d.project)); return d.project.firmware.files['src/pins.h'] }),
   tool('write_file', 'edit', 'Write a whole firmware file.', { path: z.string().regex(/^(?!.*\.\.)[\w][\w./-]*$/), content: z.string() }, (a, c) => { need(c).apply([{ op: 'set_file', path: a.path, content: a.content }]); return 'Written' }),
-  tool('build_firmware', 'run', 'Compile the working firmware and return the compiler diagnostics.', {}, async (_, c) => { const r = await c.s.builder.build(need(c).project, () => {}); return { ok: r.ok, diagnostics: r.diagnostics.slice(0, 30), flash: r.flash, ram: r.ram, tail: r.ok ? undefined : r.log.slice(-1500) } }),
+  tool('build_firmware', 'run', 'Compile the working firmware and return the compiler diagnostics.', {}, async (_, c) => { if (!c.s.builder) return 'There is no compiler on a phone. Say that the code has not been compiled.'; const r = await c.s.builder.build(need(c).project, () => {}); return { ok: r.ok, diagnostics: r.diagnostics.slice(0, 30), flash: r.flash, ram: r.ram, tail: r.ok ? undefined : r.log.slice(-1500) } }),
   tool('set_enclosure', 'edit', 'Change the enclosure parameters, in millimetres.', { wall: z.number().min(0.8).max(8).optional(), clearance: z.number().min(0).max(20).optional(), floorGap: z.number().min(0).max(40).optional(), headroom: z.number().min(0).max(60).optional(), radius: z.number().min(0).max(30).optional(), split: z.number().min(0.1).max(0.9).optional(), vents: z.boolean().optional() }, (a, c) => { const d = need(c); d.apply([{ op: 'set_enclosure', patch: a }]); return d.project.enclosure }),
   tool('set_requirements', 'edit', 'Record the requirements, marking each as given by the user, assumed by you, or open.', { requirements: z.array(z.object({ text: z.string(), status: z.enum(['given', 'assumed', 'open']), answer: z.string().optional() })) }, (a, c) => { need(c).apply([{ op: 'set_requirements', requirements: a.requirements.map(r => ({ id: uid('r'), ...r })) }]); return 'Recorded' }),
   tool('add_reference', 'edit', 'Link a paper, repository or note to components, so the reason for a choice stays with it.', { kind: z.enum(['paper', 'repo', 'datasheet', 'note']), title: z.string(), url: z.string(), note: z.string().optional(), components: z.array(z.string()).default([]) }, (a, c) => { const d = need(c); if (a.url && !/^https?:\/\//.test(a.url)) throw new Error('Use a web address'); d.apply([{ op: 'add_reference', reference: { id: uid('l'), kind: a.kind, title: a.title, url: a.url, note: a.note, links: a.components.map(k => comp(d.project, k).id) } }]); return 'Linked' }),
@@ -120,7 +120,7 @@ export function replaceOps(from: Project, to: Project): Op[] {
   const { tracks: _1, vias: _2, zones: _3, ...board } = to.board; void _1; void _2; void _3; void t; ops.push({ op: 'set_board', patch: board })
   for (const s of to.sheets) if (!from.sheets.some(x => x.id === s.id)) ops.push({ op: 'add_sheet', id: s.id, name: s.name })
   for (const c of Object.values(to.components)) ops.push({ op: 'add_component', component: c, part: to.parts[c.part], footprint: to.footprints[c.footprint] })
-  for (const n of Object.values(to.nets)) ops.push({ op: 'connect', net: n.name, pins: n.pins, cls: n.cls, volts: n.volts })
+  for (const n of Object.values(to.nets)) ops.push({ op: 'connect', net: n.name, pins: n.pins, cls: n.cls, volts: n.volts, id: n.id })
   if (to.board.tracks.length || to.board.vias.length || to.board.zones.length) ops.push({ op: 'add_copper', tracks: to.board.tracks, vias: to.board.vias, zones: to.board.zones })
   for (const [path, content] of Object.entries(to.firmware.files)) ops.push({ op: 'set_file', path, content }); for (const s of to.sims) ops.push({ op: 'put_sim', sim: s })
   return ops

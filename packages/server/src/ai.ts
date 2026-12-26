@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import type { Ctx, Tool } from './tools.ts'
 import { callTool, jsonSchema, TOOLS, Draft, propose, type Services } from './tools.ts'
 import type { Proposal, User } from './store.ts'
+import { claudeEnv, claudeOptions, onPhone } from './platform.ts'
 
 export interface Provider { id: string; kind: 'anthropic' | 'openai'; name: string; baseUrl?: string; key?: string; prices?: Record<string, [number, number]> }
 export interface Route { provider: string; model: string; effort: Effort }
@@ -60,7 +61,7 @@ const cost = (p: [number, number] | undefined, tin: number, tout: number, cached
 class ClaudeChat implements Chat {
   private messages: Anthropic.Beta.Messages.BetaMessageParam[] = []; private client: Anthropic; private tools: Anthropic.Beta.Messages.BetaTool[]; private system: string; private route: Route; private prices?: Record<string, [number, number]>
   constructor(p: Provider, key: string | undefined, r: Route, system: string, tools: Tool[]) {
-    this.client = new Anthropic({ ...(key ? { apiKey: key } : {}), ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) }); this.system = system; this.route = r; this.prices = p.prices
+    this.client = new Anthropic({ ...claudeOptions, ...(key ? { apiKey: key } : {}), ...(p.baseUrl ? { baseURL: p.baseUrl } : {}) }); this.system = system; this.route = r; this.prices = p.prices
     this.tools = tools.map(t => ({ name: t.name, description: t.description, input_schema: jsonSchema(t), eager_input_streaming: true }))
   }
   async turn(input: Parameters<Chat['turn']>[0], onText: (s: string) => void, signal: AbortSignal): Promise<Turn> {
@@ -83,11 +84,12 @@ class ClaudeChat implements Chat {
     }
   }
 }
+const FIX = onPhone ? 'Check the AI key in Settings.' : 'Add or check the key in AI settings, or sign in with "ant auth login".'
 function explain(e: unknown): Error {
-  if (e instanceof Anthropic.AuthenticationError) return new Error('Claude rejected the credentials. Check the key in AI settings, or sign in with "ant auth login".')
+  if (e instanceof Anthropic.AuthenticationError) return new Error(`Claude rejected the credentials. ${FIX}`)
   if (e instanceof Anthropic.RateLimitError) return new Error('Claude is limiting requests right now. Try again in a minute.')
   if (e instanceof Anthropic.APIConnectionError) return new Error('Could not reach the Claude API.')
-  if (e instanceof Error && /authentication|apiKey|credential/i.test(e.message)) return new Error('No Claude credentials were found. Add a key in AI settings, or sign in with "ant auth login".')
+  if (e instanceof Error && /authentication|apiKey|credential/i.test(e.message)) return new Error(`No Claude credentials were found. ${FIX}`)
   return e instanceof Error ? e : new Error(String(e))
 }
 
@@ -117,7 +119,7 @@ export class Ai {
   constructor(s: Services) { this.s = s }
   settings(user: string): AiSettings { const v = this.s.store.setting<Partial<AiSettings>>(user, 'ai', {}); return { ...DEFAULTS, ...v, limits: { ...DEFAULTS.limits, ...v.limits } } }
   /** Keys never leave the server. The client only learns whether one is stored. */
-  publicSettings(user: string) { const a = this.settings(user); return { ...a, providers: a.providers.map(({ key, ...p }) => ({ ...p, hasKey: !!key })), presets: PRESETS, agents: AGENTS.map(({ prompt: _, ...x }) => { void _; return x }), builtinWorkflows: WORKFLOWS, claudeEnv: !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) } }
+  publicSettings(user: string) { const a = this.settings(user); return { ...a, providers: a.providers.map(({ key, ...p }) => ({ ...p, hasKey: !!key })), presets: PRESETS.filter(p => p.key || !onPhone), agents: AGENTS.map(({ prompt: _, ...x }) => { void _; return x }), builtinWorkflows: WORKFLOWS, claudeEnv: claudeEnv() } }
   save(user: string, patch: Partial<AiSettings>) {
     const cur = this.settings(user), n: AiSettings = { ...cur, ...patch }
     if (patch.providers) n.providers = patch.providers.map(p => { if (p.kind === 'openai' && !/^https?:\/\//.test(p.baseUrl ?? '')) throw new Error('That provider needs a web address'); if (p.baseUrl && p.key && /^http:/.test(p.baseUrl) && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])/.test(p.baseUrl)) throw new Error('A key is only sent over HTTPS. Use an https address.'); const old = cur.providers.find(o => o.id === p.id), moved = old && (old.baseUrl ?? '') !== (p.baseUrl ?? ''); return { id: p.id, kind: p.kind, name: p.name, baseUrl: p.baseUrl, prices: p.prices, key: p.key ? this.s.store.seal(p.key) : moved ? undefined : old?.key } })
@@ -168,7 +170,7 @@ export class Ai {
   /** Reads markings from a photo. The result is a list of guesses to look up, never an electrical verdict. */
   async readMarkings(user: User, image: { type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }): Promise<string> {
     this.guard(user.id); const { provider: p, route: r } = this.route(user.id, 'parts'), ask = 'List the electronic components and markings you can read in this photo. One per line: the marking exactly as printed, then a dash, then what it could be. Mark every uncertain character with ?. If the photo is too blurred to read, say so. Do not judge whether a circuit is correct or working.'
-    if (p.kind === 'anthropic') { const c = new Anthropic(p.key ? { apiKey: this.s.store.open(p.key) } : {}); try { const m = await c.beta.messages.stream({ model: r.model, max_tokens: 4000, output_config: { effort: 'low' }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: image.type, data: image.data } }, { type: 'text', text: ask }] }] }).finalMessage(); this.s.store.addUsage({ user: user.id, provider: p.name, model: m.model, agent: 'camera', project: '', tin: m.usage.input_tokens, tout: m.usage.output_tokens, tcache: 0, usd: cost(CLAUDE_PRICES[m.model], m.usage.input_tokens, m.usage.output_tokens, 0) }); if (m.stop_reason === 'refusal') throw new Error('The model declined to read this photo'); return m.content.filter(b => b.type === 'text').map(b => b.text).join('\n') } catch (e) { throw explain(e) } }
+    if (p.kind === 'anthropic') { const c = new Anthropic({ ...claudeOptions, ...(p.key ? { apiKey: this.s.store.open(p.key) } : {}) }); try { const m = await c.beta.messages.stream({ model: r.model, max_tokens: 4000, output_config: { effort: 'low' }, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: image.type, data: image.data } }, { type: 'text', text: ask }] }] }).finalMessage(); this.s.store.addUsage({ user: user.id, provider: p.name, model: m.model, agent: 'camera', project: '', tin: m.usage.input_tokens, tout: m.usage.output_tokens, tcache: 0, usd: cost(CLAUDE_PRICES[m.model], m.usage.input_tokens, m.usage.output_tokens, 0) }); if (m.stop_reason === 'refusal') throw new Error('The model declined to read this photo'); return m.content.filter(b => b.type === 'text').map(b => b.text).join('\n') } catch (e) { throw explain(e) } }
     const res = await fetch(p.baseUrl!.replace(/\/$/, '') + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(p.key ? { Authorization: `Bearer ${this.s.store.open(p.key)}` } : {}) }, body: JSON.stringify({ model: r.model, messages: [{ role: 'user', content: [{ type: 'text', text: ask }, { type: 'image_url', image_url: { url: `data:${image.type};base64,${image.data}` } }] }] }), signal: AbortSignal.timeout(60000) }); if (!res.ok) throw new Error(`${p.name} could not read the photo. Its model may not accept images.`); return ((await res.json()) as { choices: { message: { content: string } }[] }).choices[0].message.content
   }
 }

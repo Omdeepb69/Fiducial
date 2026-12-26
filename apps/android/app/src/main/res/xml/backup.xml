@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer keep a copy of the boards, but only where the phone's screen lock encrypts it. The link to a computer and its key never leave the phone. -->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true"><include domain="file" path="data.db" /><include domain="file" path="data.db-wal" /></cloud-backup>
+    <device-transfer><include domain="file" path="data.db" /><include domain="file" path="data.db-wal" /></device-transfer>
+</data-extraction-rules>

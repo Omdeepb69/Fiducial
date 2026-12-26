@@ -64,15 +64,21 @@ private suspend fun OkHttpClient.send(base: String, token: String?, method: Stri
     catch (e: IOException) { throw ApiError(0, "The computer is not answering. Check that Fiducial is open and that both devices are on the same network.") }
 }
 
-class Api(val link: Link) {
-    val http = client(link.fingerprint != null, link.fingerprint)
-    suspend fun get(path: String): JSONObject = http.send(link.base, link.token, "GET", path, null) as JSONObject
-    suspend fun list(path: String): JSONArray = http.send(link.base, link.token, "GET", path, null) as JSONArray
-    suspend fun post(path: String, body: JSONObject = JSONObject()): Any = http.send(link.base, link.token, "POST", path, body)
-    suspend fun delete(path: String): Any = http.send(link.base, link.token, "DELETE", path, null)
-    fun live(): Request = Request.Builder().url("${link.base}/api/live").header("Authorization", "Bearer ${link.token}").build()
+class Download(val name: String, val type: String, val bytes: ByteArray)
+
+/** A place that keeps boards and answers for them: this phone, a paired computer or a server. */
+interface Api {
+    val link: Link
+    suspend fun send(method: String, path: String, body: JSONObject?): Any
+    suspend fun file(path: String): Download
+    suspend fun get(path: String): JSONObject = send("GET", path, null) as JSONObject
+    suspend fun list(path: String): JSONArray = send("GET", path, null) as JSONArray
+    suspend fun post(path: String, body: JSONObject = JSONObject()): Any = send("POST", path, body)
+    suspend fun put(path: String, body: JSONObject): JSONObject = send("PUT", path, body) as JSONObject
+    suspend fun delete(path: String): Any = send("DELETE", path, null)
 
     companion object {
+        operator fun invoke(link: Link): Remote = Remote(link)
         /** Both sides prove they know the code for the certificate the phone really saw, so nobody can stand in between. */
         suspend fun pair(address: String, typed: String, device: String): Link {
             val host = address.trim().removePrefix("https://").trimEnd('/').let { if (it.contains(':')) it else "$it:7443" }; val base = "https://$host"
@@ -92,13 +98,27 @@ class Api(val link: Link) {
     }
 }
 
-/** Keeps the connection encrypted with a key that never leaves the phone's key store. */
+class Remote(override val link: Link) : Api {
+    val http = client(link.fingerprint != null, link.fingerprint)
+    override suspend fun send(method: String, path: String, body: JSONObject?): Any = http.send(link.base, link.token, method, path, body)
+    override suspend fun file(path: String): Download = withContext(Dispatchers.IO) { try { http.newCall(Request.Builder().url("${link.base}/api$path").header("Authorization", "Bearer ${link.token}").build()).execute().use { a -> if (!a.isSuccessful) throw ApiError(a.code, "The computer could not make that file"); Download(Regex("filename=\"([^\"]+)\"").find(a.header("Content-Disposition").orEmpty())?.groupValues?.get(1) ?: "file", a.header("Content-Type") ?: "application/octet-stream", a.body!!.bytes()) } } catch (e: ApiError) { throw e } catch (e: IOException) { throw ApiError(0, "The computer is not answering.") } }
+    fun live(): Request = Request.Builder().url("${link.base}/api/live").header("Authorization", "Bearer ${link.token}").build()
+}
+
+/** Encrypts with a key that never leaves the phone's key store. */
+object Safe {
+    private fun key(): SecretKey { val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }; (ks.getKey("link", null) as? SecretKey)?.let { return it }; return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run { init(KeyGenParameterSpec.Builder("link", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()); generateKey() } }
+    fun seal(s: String): String { val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }; return Base64.encodeToString(c.iv + c.doFinal(s.toByteArray()), Base64.NO_WRAP) }
+    fun open(s: String): String { val b = Base64.decode(s, Base64.NO_WRAP); val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 0, 12)) }; return String(c.doFinal(b, 12, b.size - 12)) }
+}
+/** Remembers the paired computer. */
 class Vault(c: Context) {
     private val prefs = c.getSharedPreferences("link", Context.MODE_PRIVATE)
-    private fun key(): SecretKey { val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }; (ks.getKey("link", null) as? SecretKey)?.let { return it }; return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run { init(KeyGenParameterSpec.Builder("link", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()); generateKey() } }
-    fun save(l: Link) { val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }; prefs.edit().putString("v", Base64.encodeToString(c.iv + c.doFinal(l.json().toByteArray()), Base64.NO_WRAP)).apply() }
-    fun load(): Link? = runCatching { val b = Base64.decode(prefs.getString("v", null) ?: return null, Base64.NO_WRAP); val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 0, 12)) }; Link.of(String(c.doFinal(b, 12, b.size - 12))) }.getOrNull()
+    fun save(l: Link) = prefs.edit().putString("v", Safe.seal(l.json())).apply()
+    fun load(): Link? = runCatching { Link.of(Safe.open(prefs.getString("v", null) ?: return null)) }.getOrNull()
     fun clear() { prefs.edit().clear().apply() }
+    /** Whether the screens showed the computer when the app was last used. */
+    var away: Boolean get() = prefs.getBoolean("away", false); set(v) { prefs.edit().putBoolean("away", v).apply() }
 }
 
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }

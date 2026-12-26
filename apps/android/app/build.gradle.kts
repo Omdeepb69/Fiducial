@@ -15,8 +15,10 @@ android {
     buildTypes { release { isMinifyEnabled = false; if (keyFile != null) signingConfig = signingConfigs.getByName("release") } }
     // The font and library licences have to travel with the app.
     sourceSets.getByName("main").assets.srcDir(rootProject.file("../../LICENSES"))
+    // The engine and the parts library, made by packages/phone/build.mjs.
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("../../dist/phone"))
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests { isIncludeAndroidResources = true; all { t -> t.systemProperty("robolectric.pixelCopyRenderMode", "hardware"); listOf("fiducial.port", "fiducial.code", "fiducial.shots").forEach { k -> (project.findProperty(k) as String?)?.let { t.systemProperty(k, it) } }; t.outputs.upToDateWhen { false }; t.maxHeapSize = "1536m" } } }
     lint { abortOnError = true; checkReleaseBuilds = false }
 }
@@ -25,6 +27,12 @@ dependencies {
     val bom = platform("androidx.compose:compose-bom:2025.10.01"); implementation(bom)
     implementation("androidx.compose.ui:ui"); implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.11.0"); implementation("androidx.core:core-ktx:1.17.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0"); implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("androidx.sqlite:sqlite-bundled:2.6.2"); implementation("com.squareup.okhttp3:okhttp:4.12.0"); implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation(bom); testImplementation("junit:junit:4.13.2"); testImplementation("org.robolectric:robolectric:4.16")
 }
+
+val engine by tasks.registering(Exec::class) {
+    description = "Builds the engine that runs on the phone"; workingDir = rootProject.file("../.."); commandLine("node", "packages/phone/build.mjs")
+    inputs.files(fileTree(rootProject.file("../../packages")) { include("**/src/**", "phone/*") }, rootProject.file("../../package-lock.json"), rootProject.file("../../data/library.sqlite")); outputs.dir(rootProject.file("../../dist/phone"))
+}
+tasks.named("preBuild") { dependsOn(engine) }

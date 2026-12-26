@@ -1,6 +1,20 @@
 # The Android app
 
-Android 8 or newer. It talks to your own computer over the local network, or to a hosted Fiducial server.
+Android 8 or newer, with an up-to-date Android System WebView (version 111 or newer, from the Play Store).
+
+The app works by itself. Describe a board and it draws the circuit, places and routes it, checks it, simulates it, shows it in 3D, writes the firmware source and makes the factory files, all on the phone and without an account. The whole parts library is inside the app.
+
+| Needs | What |
+|---|---|
+| nothing | circuits, layout, checks, simulation, parts search, firmware source, factory files, enclosure files |
+| internet | 3D models the first time a part is used, research, AI agents (with your own key), reading a marking from a photo (with your own key) |
+| a computer | compiling, flashing, the serial monitor, the virtual bench |
+
+## How it runs on the phone
+
+The phone runs the same engine as the computer, not a second version of it. `packages/phone` bundles the code from `packages/core` and `packages/server`, and `Engine.kt` runs it in a web view that is never shown. That page can load only files from the app. Kotlin gives it a SQLite database, encryption with a key from Android's key store, and network requests. `node tests/phone.mjs` runs the bundle in Chrome and compares its results with the desktop engine.
+
+Boards are stored in the app. On Android 12 and newer, Android's own backup includes them if the phone's screen lock encrypts that backup. Uninstalling the app deletes them.
 
 ## Install
 
@@ -8,9 +22,10 @@ Download the APK from the [latest release](https://github.com/Omdeepb69/fiducial
 
 ## Build it yourself
 
-You need JDK 17 or newer and the Android SDK (platform 36).
+You need Node 24, JDK 17 or newer and the Android SDK (platform 36). Gradle builds the engine first.
 
 ```sh
+npm ci
 cd apps/android
 ./gradlew :app:assembleDebug
 adb install app/build/outputs/apk/debug/app-debug.apk
@@ -18,10 +33,14 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 `-PbuildRoot=/some/folder` puts the build output on another disk. How release builds are signed is in [releasing.md](releasing.md). A build of your own has another signature, so remove the released app before you install it.
 
-## Pair it
+## Connect a computer
+
+This is optional.
 
 1. On the computer: Settings, turn on phone access, tick what this phone may do, and choose Pair a phone.
-2. On the phone: enter the address and the 12-character code.
+2. On the phone: Settings, Connect a computer, then enter the address and the 12-character code.
+
+You can then switch between the boards on the phone and those on the computer, and sync them. Sync copies new and changed boards both ways. If a board changed in both places, the computer's version keeps the name and the phone's version is kept beside it. Deleting a board in one place does not delete it in the other. Proposals, comments and history stay where they were made.
 
 What a phone may do is chosen one by one: look; approve changes; edit and start agents; use connected hardware. Only the computer itself can change settings or pair devices, and you can remove a phone there at any time.
 
@@ -40,4 +59,4 @@ Reading a part's marking from a photo needs a model that can see images. The res
 
 `node tests/android.mjs shots` starts a real server, pairs with it, opens every screen and saves pictures of them in `shots`. The 3D view needs a graphics chip, so only its geometry is covered.
 
-`node tests/android-device.mjs app.apk shots` installs an APK in a running emulator, pairs it and approves a change. Every release goes through this.
+`node tests/android-device.mjs app.apk shots` installs an APK in a running emulator, switches its network off, designs and lays out a board there, then pairs it, approves a change and syncs both ways. Every release goes through this.

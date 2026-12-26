@@ -6,7 +6,7 @@
 | KiCad 3D models (packages3D) | downloaded when a board first needs them, into the cache folder | the same |
 | B612 typeface | web bundle, `apps/android/app/src/main/res/font` | SIL Open Font License 1.1: `B612-OFL.txt` |
 | Commit Mono typeface | the same places | SIL Open Font License 1.1: `CommitMono-OFL.txt` |
-| OpenCascade, through `replicad-opencascadejs` | npm package, loaded as a separate WASM file | LGPL 2.1 |
+| OpenCascade, through `replicad-opencascadejs` | npm package, loaded as a separate WASM file (`cad.wasm` in the Android app) | LGPL 2.1: `LGPL-2.1.txt` |
 | ngspice, through `eecircuit-engine` | npm package, run as WASM | wrapper MIT, ngspice mostly BSD, see the package |
 | Clipper, through `clipper-lib` | npm package | Boost Software License |
 | Everything else in `package.json` | npm packages | MIT or Apache 2.0 |

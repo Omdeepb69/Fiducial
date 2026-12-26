@@ -1,13 +1,13 @@
 import type { Project } from '../../core/src/types.ts'
 import { bodies, boardThickness, enclosureGeometry, type EnclosureGeometry } from '../../core/src/bodies.ts'
 import { outlinePolygon } from '../../core/src/geometry.ts'
+import { cadOptions } from './platform.ts'
 
 let ready: Promise<typeof import('replicad')> | undefined
 function kernel() {
   ready ??= (async () => {
-    const [{ default: init }, R, { readFileSync }, { createRequire }] = await Promise.all([import('replicad-opencascadejs'), import('replicad'), import('node:fs'), import('node:module')])
-    const wasmBinary = readFileSync(process.env.FIDUCIAL_OCC_WASM ?? createRequire(import.meta.url).resolve('replicad-opencascadejs/wasm'))
-    R.setOC(await (init as unknown as (o: object) => Promise<never>)({ wasmBinary }))
+    const [{ default: init }, R] = await Promise.all([import('replicad-opencascadejs'), import('replicad')])
+    R.setOC(await (init as unknown as (o: object) => Promise<never>)(cadOptions()))
     return R
   })()
   return ready

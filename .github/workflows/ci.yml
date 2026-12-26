@@ -24,6 +24,9 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npm test
+      - run: node packages/phone/build.mjs
+      - name: Phone engine in Chrome
+        run: node --no-warnings tests/phone.mjs
 
   android:
     name: Android screens

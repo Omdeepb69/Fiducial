@@ -34,6 +34,7 @@ sealed interface Screen {
     data object Research : Screen
     data object Bench : Screen
     data object Settings : Screen
+    data object Connect : Screen
     data class Project(val id: String, val tab: String = "circuit") : Screen
     data class Part(val id: String) : Screen
     data class Report(val id: String) : Screen
@@ -45,8 +46,14 @@ class Run(val id: String, val project: String) { val steps = mutableStateListOf<
 /** One place for what the whole app knows. Screens read it, the live connection keeps it fresh. */
 object Core {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** Where the screens read from: this phone, or the computer it is paired with. */
     var api by mutableStateOf<Api?>(null); private set
-    var online by mutableStateOf(false); private set
+    var pc by mutableStateOf<Remote?>(null); private set
+    val here get() = api is Local
+    var engine: Engine? = null; private set; private var phone: Local? = null; var syncing by mutableStateOf(false); private set
+    /** How far the running job is, for example 2 of 6. */
+    var step by mutableStateOf<Pair<Int, Int>?>(null)
+    private var linked by mutableStateOf(false); val online get() = if (here) engine?.state == Engine.State.Ready else linked
     var notice by mutableStateOf<String?>(null)
     val stack = mutableStateListOf<Screen>(Screen.Boards)
     /** Goes up whenever a project, comment or proposal changes on the other side. */
@@ -55,34 +62,37 @@ object Core {
     var build by mutableStateOf(""); val jobs = mutableStateListOf<String>(); var run by mutableStateOf<Run?>(null)
     private var vault: Vault? = null; private var socket: WebSocket? = null; private var retry: Job? = null; private var app: Context? = null; private var watching: String? = null; var visible = false
 
-    fun start(c: Context) { app = c.applicationContext; vault = Vault(c.applicationContext).also { v -> v.load()?.let { api = Api(it) } } }
-    fun connect(l: Link, keep: Boolean = true) { if (keep) runCatching { vault?.save(l) }.onFailure { notice = "This phone could not store the connection safely, so you will have to pair again after closing the app." }; api = Api(l); stack.clear(); stack.add(Screen.Boards); live(); app?.let { AlertJob.plan(it) } }
-    fun forget() { socket?.cancel(); socket = null; retry?.cancel(); vault?.clear(); api = null; online = false; serial.clear(); run = null; app?.let { AlertJob.cancel(it) } }
+    fun start(c: Context) { app = c.applicationContext; engine = Engine(c.applicationContext, ::heard); phone = Local(engine!!); vault = Vault(c.applicationContext).also { v -> pc = v.load()?.let { Api(it) }; api = pc?.takeIf { v.away } ?: phone } }
+    fun connect(l: Link, keep: Boolean = true) { if (keep) runCatching { vault?.save(l) }.onFailure { notice = "This phone could not store the connection safely, so you will have to pair again after closing the app." }; pc = Api(l); show(true); app?.let { AlertJob.plan(it) } }
+    /** Turns the screens to the computer or back to this phone. */
+    fun show(away: Boolean) { socket?.cancel(); socket = null; retry?.cancel(); linked = false; serial.clear(); port = null; jobs.clear(); step = null; run = null; vault?.away = away; api = if (away) pc ?: phone else phone; top(Screen.Boards); live() }
+    fun sync() { val c = app ?: return; val there = pc ?: return; val mine = phone ?: return; if (syncing) return; syncing = true; scope.launch { try { notice = Sync(c, mine, there, "${Build.MANUFACTURER} ${Build.MODEL}".trim()).run().trim() } catch (e: ApiError) { if (e.status == 401) forget("This phone was removed on the computer. Pair it again to sync.") else notice = e.message } finally { syncing = false; tick++ } } }
+    fun forget(why: String? = null) { vault?.clear(); pc = null; app?.let { AlertJob.cancel(it) }; if (!here) show(false); if (why != null) notice = why }
     fun go(s: Screen) { if (stack.lastOrNull() != s) stack.add(s) }
     fun top(s: Screen) { stack.clear(); stack.add(s) }
     fun back(): Boolean { if (stack.size < 2) return false; stack.removeAt(stack.size - 1); return true }
     fun watch(project: String?) { watching = project; socket?.send(JSONObject().put("project", project).toString()) }
     /** Runs an action and says what went wrong, if anything did. */
     fun act(done: () -> Unit = {}, f: suspend (Api) -> Unit) = scope.launch { val a = api ?: return@launch; try { f(a) } catch (e: ApiError) { fail(e) } finally { done() } }
-    fun fail(e: ApiError) { if (e.status == 401) { forget(); notice = "This phone was removed on the computer. Pair it again to continue." } else notice = e.message }
+    fun fail(e: ApiError) { if (e.status == 401 && !here) forget("This phone was removed on the computer. Pair it again to continue. Boards on this phone are not affected.") else notice = e.message }
 
     fun live() {
-        val a = api ?: return; socket?.cancel()
+        if (here) { if (engine?.state == Engine.State.Off) engine?.start(); return }; val a = api as? Remote ?: return; socket?.cancel()
         socket = a.http.newWebSocket(a.live(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { scope.launch { online = true; tick++; watching?.let { watch(it) } } }
+            override fun onOpen(webSocket: WebSocket, response: Response) { scope.launch { linked = true; tick++; watching?.let { watch(it) } } }
             override fun onMessage(webSocket: WebSocket, text: String) { scope.launch { runCatching { heard(JSONObject(text)) } } }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost(webSocket)
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(webSocket)
         })
     }
-    private fun lost(w: WebSocket) { scope.launch { if (w !== socket) return@launch; online = false; retry?.cancel(); retry = scope.launch { delay(4000); if (visible && api != null) live() } } }
-    fun pause() { visible = false; retry?.cancel(); socket?.close(1000, null); socket = null; online = false }
+    private fun lost(w: WebSocket) { scope.launch { if (w !== socket) return@launch; linked = false; retry?.cancel(); retry = scope.launch { delay(4000); if (visible && api != null) live() } } }
+    fun pause() { visible = false; retry?.cancel(); socket?.close(1000, null); socket = null; linked = false }
 
     private fun heard(m: JSONObject) {
         when (m.getString("type")) {
             "project" -> tick++
             "research", "alerts" -> { research++; if (m.optInt("count") > 0) notice = "New results for something you watch" }
-            "job" -> { val t = m.optString("title"); if (m.optString("state") == "running") { if (t !in jobs) jobs.add(t) } else jobs.remove(t) }
+            "job" -> { val t = m.optString("title"); if (m.optString("state") == "running") { if (t !in jobs) jobs.add(t); step = m.optJSONObject("progress")?.let { it.optInt("done") to it.optInt("total") } } else { jobs.remove(t); step = null } }
             "build" -> build = (build + m.optString("text")).takeLast(30000)
             "serial" -> { m.items("lines").forEach { serial.add(Line(it.optString("text"), it.optString("dir") == "out")) }; while (serial.size > 1000) serial.removeAt(0); m.optJSONObject("state")?.let { port = if (it.optBoolean("open")) it.optString("path") else null } }
             "agent" -> { val r = run?.takeIf { it.id == m.optString("run") } ?: Run(m.optString("run"), m.optString("project")).also { run = it }
@@ -97,7 +107,7 @@ class FiducialApp : Application() { override fun onCreate() { super.onCreate(); 
 class AlertJob : JobService() {
     private var work: Job? = null
     override fun onStartJob(p: JobParameters): Boolean {
-        val api = Core.api ?: return false
+        val api = Core.pc ?: return false
         work = Core.scope.launch {
             try {
                 val prefs = getSharedPreferences("seen", MODE_PRIVATE); val seen = prefs.getStringSet("ids", emptySet()).orEmpty(); val now = HashSet<String>()

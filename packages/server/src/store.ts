@@ -1,8 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { deflateSync, inflateSync } from 'node:zlib'
+import { checkPassword, deflate, hashPassword, hmac, inflate, newToken, openData, random, sameHex, sha256, type Database, type Secrets } from './platform.ts'
 import type { Project } from '../../core/src/types.ts'
 import { applyOps, describeOp, uid, type Op } from '../../core/src/ops.ts'
 
@@ -16,15 +12,13 @@ export interface Proposal { id: string; project: string; baseRev: number; author
 export interface Revision { rev: number; at: string; author: string; summary: string; steps: string[] }
 export interface ProjectCard { id: string; name: string; description: string; rev: number; updated: string; owner: string; ownerName: string; role?: Role; visibility: 'private' | 'public'; parts: number; mcu: string; stars: number; starred: boolean; forkedFrom?: string; license: string; openProposals: number }
 
-const z = (o: unknown) => deflateSync(JSON.stringify(o)), unz = <T>(b: unknown) => JSON.parse(inflateSync(b as Uint8Array).toString()) as T
-const sha = (s: string) => createHash('sha256').update(s).digest('hex'), now = () => new Date().toISOString()
+const z = (o: unknown) => deflate(JSON.stringify(o)), unz = <T>(b: unknown) => JSON.parse(inflate(b)) as T
+const now = () => new Date().toISOString()
 
 export class Store {
-  readonly db: DatabaseSync; private key: Buffer; private version = 0
+  readonly db: Database; private secrets: Secrets; private version = 0
   constructor(dir: string) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const kf = join(dir, 'secret.key'); if (!existsSync(kf)) { writeFileSync(kf, randomBytes(32), { mode: 0o600 }); chmodSync(kf, 0o600) } this.key = readFileSync(kf)
-    this.db = new DatabaseSync(join(dir, 'fiducial.db')); chmodSync(join(dir, 'fiducial.db'), 0o600)
+    const d = openData(dir); this.db = d.db; this.secrets = d.secrets
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS user(id TEXT PRIMARY KEY, name TEXT NOT NULL, handle TEXT UNIQUE NOT NULL, pass TEXT, created TEXT);
 CREATE TABLE IF NOT EXISTS token(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE, device TEXT, scopes TEXT, created TEXT, seen TEXT, expires TEXT);
@@ -54,8 +48,8 @@ CREATE TABLE IF NOT EXISTS setting(user TEXT, k TEXT, v TEXT, PRIMARY KEY(user, 
   revisions() { return new Map(this.many<{ id: string; rev: number }>('SELECT id, rev FROM project').map(r => [r.id, r.rev])) }
   proposalCount() { return this.one<{ n: number }>("SELECT count(*) n FROM proposal WHERE status='open'")!.n }
 
-  seal(s: string) { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', this.key, iv), b = Buffer.concat([c.update(s, 'utf8'), c.final()]); return Buffer.concat([iv, c.getAuthTag(), b]).toString('base64') }
-  open(s: string) { const b = Buffer.from(s, 'base64'), d = createDecipheriv('aes-256-gcm', this.key, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8') }
+  seal(s: string) { return this.secrets.seal(s) }
+  open(s: string) { return this.secrets.open(s) }
 
   // Accounts and devices
   localUser(): User { const u = this.one<User>('SELECT id, name, handle FROM user ORDER BY created LIMIT 1'); return u ?? this.createUser('You', 'me') }
@@ -63,23 +57,23 @@ CREATE TABLE IF NOT EXISTS setting(user TEXT, k TEXT, v TEXT, PRIMARY KEY(user, 
     const h = handle.trim().toLowerCase(); if (!/^[a-z0-9][a-z0-9_-]{1,29}$/.test(h)) throw new HttpError(400, 'Use 2 to 30 letters, digits, dashes or underscores for the handle')
     if (password !== undefined && password.length < 10) throw new HttpError(400, 'Use a password of at least 10 characters')
     if (this.one('SELECT 1 FROM user WHERE handle=?', h)) throw new HttpError(409, 'That handle is taken')
-    const u = { id: uid('u'), name: name.trim().slice(0, 60) || h, handle: h }, salt = randomBytes(16)
-    this.exec('INSERT INTO user VALUES(?,?,?,?,?)', u.id, u.name, u.handle, password === undefined ? null : salt.toString('hex') + ':' + scryptSync(password, salt, 32).toString('hex'), now()); return u
+    const u = { id: uid('u'), name: name.trim().slice(0, 60) || h, handle: h }
+    this.exec('INSERT INTO user VALUES(?,?,?,?,?)', u.id, u.name, u.handle, password === undefined ? null : hashPassword(password), now()); return u
   }
-  login(handle: string, password: string): User { const r = this.one<User & { pass: string | null }>('SELECT id, name, handle, pass FROM user WHERE handle=?', handle.trim().toLowerCase()), [s, h] = (r?.pass ?? '00:' + '00'.repeat(32)).split(':'); if (!timingSafeEqual(scryptSync(password, Buffer.from(s, 'hex'), 32), Buffer.from(h, 'hex')) || !r?.pass) throw new HttpError(401, 'That handle and password do not match'); return { id: r.id, name: r.name, handle: r.handle } }
-  issue(user: string, device: string, scopes: Scope[], days = 90) { const t = 'fid_' + randomBytes(32).toString('base64url'), id = uid('d'); this.exec('INSERT INTO token VALUES(?,?,?,?,?,?,?,?)', id, sha(t), user, device.slice(0, 80), scopes.join(), now(), now(), new Date(Date.now() + days * 864e5).toISOString()); return { token: t, id } }
-  session(t: string | undefined): Session | undefined { if (!t) return undefined; const r = this.one<{ id: string; user: string; device: string; scopes: string; expires: string; name: string; handle: string; seen: string }>('SELECT t.*, u.name, u.handle FROM token t JOIN user u ON u.id=t.user WHERE hash=?', sha(t)); if (!r || r.expires < now()) return undefined; if (Date.now() - Date.parse(r.seen) > 60000) this.exec('UPDATE token SET seen=? WHERE id=?', now(), r.id); return { user: { id: r.user, name: r.name, handle: r.handle }, scopes: r.scopes.split(',') as Scope[], tokenId: r.id, device: r.device } }
+  login(handle: string, password: string): User { const r = this.one<User & { pass: string | null }>('SELECT id, name, handle, pass FROM user WHERE handle=?', handle.trim().toLowerCase()); if (!checkPassword(password, r?.pass ?? '00:' + '00'.repeat(32)) || !r?.pass) throw new HttpError(401, 'That handle and password do not match'); return { id: r.id, name: r.name, handle: r.handle } }
+  issue(user: string, device: string, scopes: Scope[], days = 90) { const t = newToken(), id = uid('d'); this.exec('INSERT INTO token VALUES(?,?,?,?,?,?,?,?)', id, sha256(t), user, device.slice(0, 80), scopes.join(), now(), now(), new Date(Date.now() + days * 864e5).toISOString()); return { token: t, id } }
+  session(t: string | undefined): Session | undefined { if (!t) return undefined; const r = this.one<{ id: string; user: string; device: string; scopes: string; expires: string; name: string; handle: string; seen: string }>('SELECT t.*, u.name, u.handle FROM token t JOIN user u ON u.id=t.user WHERE hash=?', sha256(t)); if (!r || r.expires < now()) return undefined; if (Date.now() - Date.parse(r.seen) > 60000) this.exec('UPDATE token SET seen=? WHERE id=?', now(), r.id); return { user: { id: r.user, name: r.name, handle: r.handle }, scopes: r.scopes.split(',') as Scope[], tokenId: r.id, device: r.device } }
   devices(user: string) { return this.many<{ id: string; device: string; scopes: string; created: string; seen: string }>('SELECT id, device, scopes, created, seen FROM token WHERE user=? AND expires>? ORDER BY seen DESC', user, now()) }
   revoke(user: string, id: string) { this.exec('DELETE FROM token WHERE id=? AND user=?', id, user) }
   private pairs = new Map<string, { user: string; scopes: Scope[]; until: number }>()
   private pairFails: number[] = []
   /** 60 bits from an alphabet without look-alikes, so a recorded exchange cannot be guessed offline. */
-  pairCode(user: string, scopes: Scope[]) { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; for (const [k, v] of this.pairs) if (v.until < Date.now() || v.user === user) this.pairs.delete(k); const c = Array.from(randomBytes(12), b => A[b & 31]).join(''); this.pairs.set(c, { user, scopes, until: Date.now() + 5 * 60000 }); return { code: c.match(/.{4}/g)!.join('-'), expires: new Date(Date.now() + 5 * 60000).toISOString() } }
+  pairCode(user: string, scopes: Scope[]) { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; for (const [k, v] of this.pairs) if (v.until < Date.now() || v.user === user) this.pairs.delete(k); const c = Array.from(random(12), b => A[b & 31]).join(''); this.pairs.set(c, { user, scopes, until: Date.now() + 5 * 60000 }); return { code: c.match(/.{4}/g)!.join('-'), expires: new Date(Date.now() + 5 * 60000).toISOString() } }
   /** The phone proves it knows the code and names the certificate it saw. A machine in the middle shows a different certificate, so its proof fails. */
   claim(proof: string, nonce: string, fingerprint: string, device: string) {
     this.pairFails = this.pairFails.filter(t => t > Date.now() - 60000); if (this.pairFails.length >= 5) throw new HttpError(429, 'Too many failed attempts. Wait a minute and try again.')
     if (!/^[0-9a-f]{64}$/.test(proof) || !/^[0-9a-f]{16,64}$/.test(nonce)) throw new HttpError(400, 'The pairing request is malformed')
-    for (const [code, p] of this.pairs) if (p.until > Date.now() && timingSafeEqual(createHmac('sha256', code).update(`phone:${nonce}:${fingerprint}`).digest(), Buffer.from(proof, 'hex'))) { this.pairs.delete(code); return { ...this.issue(p.user, device, p.scopes, 365), scopes: p.scopes, confirm: createHmac('sha256', code).update(`desktop:${nonce}:${fingerprint}`).digest('hex') } }
+    for (const [code, p] of this.pairs) if (p.until > Date.now() && sameHex(hmac(code, `phone:${nonce}:${fingerprint}`), proof)) { this.pairs.delete(code); return { ...this.issue(p.user, device, p.scopes, 365), scopes: p.scopes, confirm: hmac(code, `desktop:${nonce}:${fingerprint}`) } }
     this.pairFails.push(Date.now()); throw new HttpError(401, 'That code is wrong or has expired')
   }
 
@@ -100,6 +94,9 @@ CREATE TABLE IF NOT EXISTS setting(user TEXT, k TEXT, v TEXT, PRIMARY KEY(user, 
   history(id: string): Revision[] { return this.many<{ rev: number; at: string; author: string; summary: string; steps: string }>('SELECT rev, at, author, summary, steps FROM revision WHERE project=? ORDER BY rev DESC LIMIT 300', id).map(r => ({ ...r, steps: JSON.parse(r.steps) })) }
   at(id: string, rev: number): Project { const r = this.one<{ body: Uint8Array }>('SELECT body FROM revision WHERE project=? AND rev=?', id, rev); if (!r) throw new HttpError(404, `Revision ${rev} does not exist`); return unz<Project>(r.body) }
   revert(id: string, rev: number, author: string): Project { return this.tx(() => { const cur = this.get(id), n = { ...this.at(id, rev), rev: cur.rev + 1, updated: now() }; this.write(n, author, `Went back to revision ${rev}`, []); return n }) }
+  exists(id: string) { return !!this.one('SELECT 1 FROM project WHERE id=?', id) }
+  /** Takes a whole project from another device as the next revision. */
+  replace(id: string, p: Project, author: string, summary: string): Project { return this.tx(() => { const n = { ...p, id, rev: this.get(id).rev + 1, updated: now() }; this.write(n, author, summary, []); return n }) }
   remove(id: string) { this.exec('DELETE FROM project WHERE id=?', id) }
   publish(id: string, visibility: 'private' | 'public', license: string) { this.exec('UPDATE project SET visibility=?, license=? WHERE id=?', visibility, license.slice(0, 60), id) }
   star(id: string, user: string, on: boolean) { if (on) this.exec('INSERT OR IGNORE INTO star VALUES(?,?)', id, user); else this.exec('DELETE FROM star WHERE project=? AND user=?', id, user) }

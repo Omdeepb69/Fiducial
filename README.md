@@ -8,7 +8,7 @@ A fiducial is the copper dot every machine on an assembly line aligns to. Here t
 |---|---|---|
 | Desktop studio | the main workspace, with serial ports, builds and simulation on your own machine | `npm run desktop` |
 | Web platform | the same studio in a browser, for one person or hosted for a team, with a community of shared boards | `npm start` or `npm run host` |
-| Android app | native Kotlin: browse, review and approve changes, 3D view, serial console, alerts | see [docs/android.md](docs/android.md) |
+| Android app | works by itself: circuits, layout, checks, simulation, 3D and factory files on the phone, with sync to a computer | see [docs/android.md](docs/android.md) |
 | MCP server | 46 tools that let an AI client work on the same projects | see [docs/agents.md](docs/agents.md) |
 
 ## Download
@@ -64,5 +64,6 @@ npm run dev          # server, restarts on change
 npm run web          # web app with hot reload
 npm run check        # types
 npm test             # a few minutes on a small machine
-node tests/android.mjs   # the phone app against a real server, without a phone
+node packages/phone/build.mjs && node tests/phone.mjs   # the phone's engine in Chrome, compared with the desktop
+node tests/android.mjs   # the phone app's screens against a real server, without a phone
 ```

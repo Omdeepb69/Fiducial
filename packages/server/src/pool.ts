@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads'
 import type { Project } from '../../core/src/types.ts'
-import type { Tasks } from './worker.ts'
+import type { Tasks } from './tasks.ts'
 
 interface Job { task: string; project: Project; args: unknown; done: (v: unknown) => void; fail: (e: Error) => void; progress?: (p: { done: number; total: number }) => void; timeout: number }
 
