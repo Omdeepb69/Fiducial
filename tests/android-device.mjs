@@ -1,0 +1,29 @@
+// Installs an APK on the connected phone or emulator, pairs it and walks through it: node tests/android-device.mjs <app.apk> [folder for screenshots]
+// For an emulator only: a real phone does not know the address 10.0.2.2.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+const [apk, folder = 'shots'] = process.argv.slice(2), shots = resolve(folder), dir = mkdtempSync(join(tmpdir(), 'fiducial-')), APP = 'app.fiducial', wait = ms => new Promise(r => setTimeout(r, ms)); mkdirSync(shots, { recursive: true }); process.env.FIDUCIAL_COMPANION_PORT = '17544'
+const adb = (...a) => { const r = spawnSync('adb', a, { maxBuffer: 1 << 28, timeout: 120000 }); if (r.status !== 0) throw Error(`adb ${a.join(' ')}: ${r.stderr}${r.stdout}`); return r.stdout }, sh = c => adb('shell', c).toString()
+const shot = n => writeFileSync(join(shots, n + '.png'), adb('exec-out', 'screencap', '-p'))
+const nodes = () => { try { sh('uiautomator dump /sdcard/ui.xml') } catch { return [] } return [...sh('cat /sdcard/ui.xml').matchAll(/<node [^>]*>/g)].map(m => { const at = k => new RegExp(` ${k}="([^"]*)"`).exec(m[0])?.[1] ?? '', b = at('bounds').match(/\d+/g)?.map(Number) ?? [0, 0, 0, 0]; return { text: at('text'), desc: at('content-desc'), x: (b[0] + b[2]) >> 1, y: (b[1] + b[3]) >> 1, h: b[3] - b[1] } }) }
+const find = async (want, secs = 40) => { const ok = n => typeof want === 'string' ? n.text === want || n.desc === want : want.test(n.text) || want.test(n.desc); let all = []; for (let i = 0; i < secs; i++) { all = nodes(); const hit = all.filter(n => n.h > 0).find(ok); if (hit) return hit; await wait(1000) } shot('failed'); throw Error(`${want} is not on the screen. There is: ${all.map(n => n.text || n.desc).filter(Boolean).join(' | ')}`) }
+const tap = async (want, secs) => { const n = await find(want, secs); sh(`input tap ${n.x} ${n.y}`); await wait(1200) }
+// The connection screen is short enough to stay above the keyboard. Closing it between fields keeps the positions right.
+const type = async (field, text) => { await tap(field); sh(`input text '${text}'`); await wait(500); if (/mInputShown=true/.test(sh('dumpsys input_method'))) { sh('input keyevent 4'); await wait(800) } }
+const alive = () => { assert.ok(sh(`pidof ${APP} || true`).trim(), `the app stopped:\n${adb('logcat', '-d', '-b', 'crash').toString().slice(-4000)}`) }
+const { start } = await import('../packages/server/src/server.ts'), s = await start({ port: 0, dataDir: dir, quiet: true })
+const r0 = await fetch(s.url + '/api/session'), cookie = r0.headers.getSetCookie().map(c => c.split(';')[0]).join('; '), api = async (p, body) => { const r = await fetch(s.url + '/api' + p, { method: 'POST', headers: { cookie, origin: s.url, 'content-type': 'application/json' }, body: JSON.stringify(body) }), d = await r.json(); if (!r.ok) throw Error(`${p}: ${d.error}`); return d }
+try {
+  const { project } = await api('/projects', { brief: 'An Arduino weather station with temperature and humidity' }); await api(`/projects/${project}/layout`, { mode: 'full' }); await api(`/projects/${project}/recompose`, { brief: 'An Arduino weather station with temperature, humidity and a buzzer' }); await api('/companion', { on: true }); const { code } = await api('/pair/start', { scopes: ['read', 'approve', 'edit'] })
+  adb('install', '-r', resolve(apk)); adb('logcat', '-c'); sh(`am start -W -n ${APP}/.MainActivity`); await find('Pair with your computer', 60); shot('1-connect')
+  await type('Address', '10.0.2.2:17544'); await type('Code', code); await tap('Pair'); await find('Your boards', 40); await find(/^Arduino weather station$/); await wait(2500); shot('2-boards'); alive()
+  // Closing and opening it again shows that the phone's key store kept the connection.
+  sh(`am force-stop ${APP}`); sh(`am start -W -n ${APP}/.MainActivity`); await find('Your boards', 60); await tap(/^Arduino weather station$/); await find('Circuit'); await wait(2500); shot('3-circuit')
+  await tap('Board'); await wait(2500); shot('4-board'); await tap('3D'); await wait(12000); shot('5-3d'); alive(); await tap(/^Review/); await find('Approve'); shot('6-review'); await tap('Approve'); await find(/Nothing is waiting/); alive()
+  const now = await fetch(`${s.url}/api/projects/${project}/proposals`, { headers: { cookie } }).then(r => r.json()); assert.ok(now.some(q => q.status === 'approved'), 'the approval did not arrive'); assert.equal(adb('logcat', '-d', '-b', 'crash').toString().includes(APP), false, 'Android recorded a crash')
+  console.log('Installed, paired, reopened, drew the board and approved a change')
+} catch (e) { try { shot('failed'); console.error(adb('logcat', '-d', '-b', 'crash').toString().slice(-4000)) } catch { /* the first error matters more */ } throw e } finally { await s.close(); rmSync(dir, { recursive: true, force: true }) }
+process.exit(0)

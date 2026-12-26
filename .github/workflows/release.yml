@@ -1,0 +1,196 @@
+# Actions, Release, Run workflow. It picks the next version, tests and builds everything,
+# tries every download on a real system, and only then writes the version and publishes.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Next version. 'current' releases the number already in package.json."
+        type: choice
+        options: [patch, minor, major, current]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  version:
+    name: Choose the version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: pick
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then echo "::error::Releases are made from main"; exit 1; fi
+          if [ "$BUMP" != current ]; then npm version "$BUMP" --no-git-tag-version > /dev/null; fi
+          version=$(node -p "require('./package.json').version")
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then echo "::error::v$version is already released"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  desktop:
+    name: Desktop on ${{ matrix.os }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - run: npm run build
+      - run: node apps/desktop/package.mjs --out out --archive
+      - name: Install and use it (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb "./out/fiducial_${VERSION}_amd64.deb"
+          xvfb-run -a -s "-screen 0 1440x900x24" node tests/desktop.mjs /usr/bin/fiducial window.png
+      - name: Unpack and use it (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          mkdir try
+          /c/Windows/System32/tar.exe -xf "out/Fiducial-$VERSION-windows-x64.zip" -C try
+          node tests/desktop.mjs try/Fiducial-win32-x64/fiducial.exe window.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: download-${{ runner.os }}
+          path: |
+            out/*.deb
+            out/*.zip
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: window-${{ runner.os }}
+          path: window.png
+          retention-days: 7
+          if-no-files-found: ignore
+
+  android:
+    name: Android app
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: npm ci
+      - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - name: Build and sign
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FIDUCIAL_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FIDUCIAL_KEYSTORE: ${{ runner.temp }}/release.jks
+        run: |
+          if [ -z "$KEYSTORE" ]; then echo "::error::The secret ANDROID_KEYSTORE_BASE64 is missing. See docs/releasing.md"; exit 1; fi
+          printf %s "$KEYSTORE" | base64 -d > "$FIDUCIAL_KEYSTORE"
+          (cd apps/android && ./gradlew :app:assembleRelease --console=plain)
+          rm "$FIDUCIAL_KEYSTORE"
+          mkdir -p out
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "out/fiducial-$VERSION-android.apk"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "out/fiducial-$VERSION-android.apk"
+          "$tools/aapt2" dump badging "out/fiducial-$VERSION-android.apk" | grep "versionName='$VERSION'"
+      - name: Start an Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-35;google_apis;x86_64"
+          yes | "$tools/sdkmanager" --licenses > /dev/null || true
+          "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 420 bash -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done' || { tail -40 emulator.log; exit 1; }
+          for k in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $k 0; done
+      - name: Install, pair and use it
+        run: node --no-warnings tests/android-device.mjs "out/fiducial-$VERSION-android.apk" shots
+      - uses: actions/upload-artifact@v7
+        with:
+          name: download-Android
+          path: out/*.apk
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: phone-screens
+          path: shots/*.png
+          retention-days: 7
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish
+    needs: [version, test, desktop, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: download-*
+          path: out
+          merge-multiple: true
+      - name: Prepare a draft with the downloads
+        run: |
+          test "$(ls out | wc -l)" = 3
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then gh release delete "v$VERSION" --yes; fi
+          sed "s/{version}/$VERSION/g" .github/release-notes.md > notes.md
+          gh release create "v$VERSION" out/* --draft --target "$GITHUB_SHA" --title "Fiducial $VERSION" --notes-file notes.md --generate-notes
+      - name: Write the version, tag it and publish
+        run: |
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
+          npm version "$VERSION" --no-git-tag-version --allow-same-version > /dev/null
+          git add package.json package-lock.json
+          git diff --cached --quiet || git commit -m "Release $VERSION"
+          git tag -a "v$VERSION" -m "Fiducial $VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          gh release edit "v$VERSION" --draft=false --latest --verify-tag

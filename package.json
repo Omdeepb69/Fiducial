@@ -1,0 +1,54 @@
+{
+  "name": "fiducial",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "One shared hardware project model behind a desktop studio, web platform, Android app and MCP server.",
+  "repository": "github:Omdeepb69/fiducial",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@codemirror/lang-cpp": "^6.0.3",
+    "@fontsource/b612": "^5.3.1",
+    "@fontsource/commit-mono": "^5.3.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "avr8js": "^0.21.1",
+    "clipper-lib": "^6.4.2",
+    "codemirror": "^6.0.2",
+    "eecircuit-engine": "^1.9.0",
+    "fflate": "^0.8.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "replicad": "^1.2.2",
+    "replicad-opencascadejs": "^1.2.1",
+    "serialport": "^13.0.0",
+    "three": "^0.188.0",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "scripts": {
+    "dev": "node --no-warnings --watch packages/server/src/main.ts",
+    "web": "vite",
+    "build": "vite build",
+    "start": "node --no-warnings packages/server/src/main.ts",
+    "host": "node --no-warnings packages/server/src/main.ts --hosted",
+    "mcp": "node --no-warnings packages/mcp/src/main.ts",
+    "desktop": "node apps/desktop/run.mjs",
+    "check": "tsc -p . && tsc -p apps/web",
+    "test": "node --no-warnings --test --test-timeout=300000 tests/*.test.ts",
+    "library": "node scripts/ingest-kicad.ts"
+  }
+}
