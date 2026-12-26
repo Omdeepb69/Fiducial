@@ -162,7 +162,7 @@ jobs:
         if: always()
         with:
           name: phone-screens
-          path: shots/*.png
+          path: shots/*
           retention-days: 7
           if-no-files-found: ignore
 
