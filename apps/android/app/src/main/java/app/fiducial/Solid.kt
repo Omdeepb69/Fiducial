@@ -63,6 +63,9 @@ class SolidView(c: Context, val a: Assembly, val ground: Int) : GLSurfaceView(c)
     private val quad = ByteBuffer.allocateDirect(6 * 5 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply { val x = a.w / 2; val y = a.h / 2; val z = 0.02f; put(floatArrayOf(-x, -y, z, 0f, 1f, x, -y, z, 1f, 1f, x, y, z, 1f, 0f, -x, -y, z, 0f, 1f, x, y, z, 1f, 0f, -x, y, z, 0f, 0f)); position(0) }
     init { setEGLContextClientVersion(2); setEGLConfigChooser(8, 8, 8, 8, 24, 0); setRenderer(this); renderMode = RENDERMODE_WHEN_DIRTY; contentDescription = "3D view of the assembled board. Drag to turn it, pinch to move closer." }
     private fun program(vs: String, fs: String): Int { val p = glCreateProgram(); for ((k, s) in listOf(GL_VERTEX_SHADER to vs, GL_FRAGMENT_SHADER to fs)) { val i = glCreateShader(k); glShaderSource(i, s); glCompileShader(i); glAttachShader(p, i) }; glLinkProgram(p); return p }
+    /** Compose can add this view after the last step of a frame. Android makes the surface in the next frame, which never comes on a still screen, so ask for one. */
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); wake(40) }
+    private fun wake(left: Int) { postDelayed({ if (left > 0 && isAttachedToWindow && !holder.surface.isValid) { requestLayout(); invalidate(); wake(left - 1) } }, 50) }
     override fun onSurfaceCreated(g: GL10?, c: EGLConfig?) {
         prog = program(PART_V, PART_F)
         pic = program(FACE_V, FACE_F)
