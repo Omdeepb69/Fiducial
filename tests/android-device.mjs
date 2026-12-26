@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-const [apk, folder = 'shots'] = process.argv.slice(2), shots = resolve(folder), dir = mkdtempSync(join(tmpdir(), 'fiducial-')), APP = 'app.fiducial', BOARD = /^(Board of )?Arduino weather station/, wait = ms => new Promise(r => setTimeout(r, ms)); mkdirSync(shots, { recursive: true }); process.env.FIDUCIAL_COMPANION_PORT = '17544'
+const [apk, folder = 'shots'] = process.argv.slice(2), shots = resolve(folder), dir = mkdtempSync(join(tmpdir(), 'fiducial-')), APP = 'app.fiducial', BOARD = /^(Board of )?Arduino weather station$/, wait = ms => new Promise(r => setTimeout(r, ms)); mkdirSync(shots, { recursive: true }); process.env.FIDUCIAL_COMPANION_PORT = '17544'
 const adb = (...a) => { const r = spawnSync('adb', a, { maxBuffer: 1 << 28, timeout: 120000 }); if (r.status !== 0) throw Error(`adb ${a.join(' ')}: ${r.stderr}${r.stdout}`); return r.stdout }, sh = c => adb('shell', c).toString()
 const shot = n => writeFileSync(join(shots, n + '.png'), adb('exec-out', 'screencap', '-p'))
 const nodes = () => { try { sh('uiautomator dump /sdcard/ui.xml') } catch { return [] } return [...sh('cat /sdcard/ui.xml').matchAll(/<node [^>]*>/g)].map(m => { const at = k => new RegExp(` ${k}="([^"]*)"`).exec(m[0])?.[1] ?? '', b = at('bounds').match(/\d+/g)?.map(Number) ?? [0, 0, 0, 0]; return { text: at('text'), desc: at('content-desc'), x: (b[0] + b[2]) >> 1, y: (b[1] + b[3]) >> 1, h: b[3] - b[1] } }) }
