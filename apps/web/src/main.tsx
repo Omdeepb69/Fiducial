@@ -1,60 +1,129 @@
-import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { StrictMode, Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import './styles.css'
-import { boardPrims } from '../../../packages/core/src/scene.ts'
-import { api, closeProject, edit, openProject, openSession, redo, select, set, undo, use, type ProjectCard, type SideTab, type View } from './api.ts'
-import { active, Still, typing } from './draw.tsx'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/jetbrains-mono'
+import './styles/tokens.css'
+import './styles/base.css'
+import './styles/controls.css'
+import './styles/shell.css'
+import './styles/home.css'
+import './styles/studio.css'
+import './styles/views.css'
+import './styles/pages.css'
+import { closeProject, edit, openProject, openSession, redo, set, undo, use, type SideTab, type State, type TestMode, type View } from './api.ts'
+import { active, typing } from './draw.tsx'
 import { Circuit } from './circuit.tsx'
 import { Board } from './board.tsx'
 import { CommandLine, Keys } from './cli.tsx'
-import { Feeder } from './feeder.tsx'
-import { Icon, Mark, Tool } from './icons.tsx'
+import { Dock } from './dock.tsx'
+import { Home, NewProject } from './home.tsx'
+import { Tool } from './icons.tsx'
 import { Make } from './make.tsx'
 import { Side } from './side.tsx'
+import { AppHeader, Brand, go, newProject, openFile, PAGES, Palette } from './shell.tsx'
+import { StatusBar } from './status.tsx'
 import { PartsPage } from './parts.tsx'
-import { Community, Home, ResearchPage, Settings, SignIn, applyTheme } from './pages.tsx'
+import { Community, ResearchPage, SignIn } from './pages.tsx'
+import { Settings } from './settings.tsx'
+import { STAGES, StageTabs } from './stages.tsx'
+import { applyTheme } from './theme.ts'
 const BodyView = lazy(() => import('./body.tsx').then(m => ({ default: m.BodyView }))), Code = lazy(() => import('./code.tsx').then(m => ({ default: m.Code }))), Test = lazy(() => import('./test.tsx').then(m => ({ default: m.Test })))
 
-export function go(e: string | MouseEvent<HTMLAnchorElement>) { if (typeof e !== 'string') { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault() } history.pushState(null, '', typeof e === 'string' ? e : e.currentTarget.href); dispatchEvent(new Event('popstate')) }
-const STATIONS: [View, string, string][] = [['circuit', 'Circuit', 'circuit'], ['board', 'Board', 'board'], ['body', '3D', 'cube'], ['code', 'Code', 'code'], ['test', 'Test', 'test'], ['make', 'Order', 'order']]
-const PAGES: [string, string, string][] = [['', 'Boards', 'boards'], ['parts', 'Parts', 'reel'], ['research', 'Research', 'book'], ['community', 'Community', 'globe'], ['settings', 'Settings', 'settings']]
-const Brand = () => <a className="home" href="/" onClick={go} aria-label="Fiducial, your boards"><Mark /><span>Fiducial</span></a>
-
 function App() {
-  const ready = use(s => s.ready), out = use(s => s.signedOut), toast = use(s => s.toast), online = use(s => s.online), [path, setPath] = useState(location.pathname), [jump, setJump] = useState(false), [, a, b] = path.split('/'), studio = a === 'p' && !!b
-  useEffect(() => { void openSession(); const f = () => setPath(location.pathname); addEventListener('popstate', f); return () => removeEventListener('popstate', f) }, [])
-  useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); if (studio) dispatchEvent(new Event('fiducial-cli')); else setJump(true) } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [studio]); useEffect(() => { if (!studio) document.title = `${PAGES.find(n => n[0] === a)?.[1] ?? 'Fiducial'} - Fiducial` }, [a])
+  const ready = use(s => s.ready), out = use(s => s.signedOut), toast = use(s => s.toast), creating = use(s => s.creating), [path, setPath] = useState(location.pathname), [find, setFind] = useState(false), [, page, id] = path.split('/'), studio = page === 'p' && !!id
+  useEffect(() => { void openSession(); const f = () => setPath(location.pathname); addEventListener('popstate', f); addEventListener('fiducial-new', newProject); addEventListener('fiducial-open', openFile); return () => { removeEventListener('popstate', f); removeEventListener('fiducial-new', newProject); removeEventListener('fiducial-open', openFile) } }, [])
+  useEffect(() => { const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); if (studio) dispatchEvent(new Event('fiducial-cli')); else setFind(true) } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [studio])
+  useEffect(() => { if (!studio) document.title = `${page === 'settings' ? 'Settings' : PAGES.find(n => n[0] === page)?.[1] ?? 'Projects'} - Fiducial` }, [page, studio])
   if (!ready) return <div className="app" aria-busy="true" />
-  return <>{out ? <div className="app"><header className="line"><span className="home"><Mark /><span>Fiducial</span></span></header><SignIn /></div> : studio ? <Studio key={b} id={b} /> : <div className="app"><header className="line"><a className="skip" href="#root">Skip to content</a><Brand /><nav className="belt" aria-label="Main">{PAGES.map(([k, n, i]) => <a key={k} className="station" href={'/' + k} onClick={go} aria-label={n} aria-current={a === k ? 'page' : undefined}><span className="slot"><Icon n={i} size={22} /></span><span>{n}</span></a>)}</nav><div className="end">{!online && <span className="small danger" role="status">Reconnecting</span>}<button className="bare" onClick={() => setJump(true)}><Icon n="search" size={18} /><span className="tower"><span className="words">Go to</span></span></button></div></header>{a === 'parts' ? <PartsPage /> : a === 'research' ? <ResearchPage id={b} /> : a === 'community' ? <Community /> : a === 'settings' ? <Settings /> : <Home />}</div>}{jump && <Jump close={() => setJump(false)} />}{toast && <div className={`toast ${toast.bad ? 'bad' : ''}`} role={toast.bad ? 'alert' : 'status'} key={toast.n}>{toast.text}</div>}</>
+  return <>
+    {out ? <div className="app"><header className="topbar"><div className="start"><Brand /></div></header><SignIn /></div>
+      : studio ? <Studio key={id} id={id} />
+      : <div className="app"><AppHeader page={page} find={() => setFind(true)} />{page === 'parts' ? <PartsPage /> : page === 'research' ? <ResearchPage id={id} /> : page === 'community' ? <Community /> : page === 'settings' ? <Settings /> : <Home />}</div>}
+    {find && <Palette close={() => setFind(false)} />}
+    {creating && <NewProject close={() => set({ creating: false })} />}
+    {toast && <div className="toast" role={toast.bad ? 'alert' : 'status'} key={toast.n}><i className={`dot ${toast.bad ? 'bad' : 'good'}`} />{toast.text}</div>}
+  </>
 }
-function Station({ v }: { v: View }) { return <Suspense fallback={<div className="view pad"><p className="empty">Loading</p></div>}>{v === 'circuit' ? <Circuit /> : v === 'board' ? <Board /> : v === 'body' ? <BodyView /> : v === 'code' ? <Code /> : v === 'test' ? <Test /> : <Make />}</Suspense> }
-/** The line the board travels along. Its own picture rides to the station that is open, and each station's lamp shows what is left to do there. */
-function Belt({ view }: { view: View }) {
-  const p = use(s => s.project)!, c = use(s => s.checks), belt = useRef<HTMLDivElement>(null), [x, setX] = useState(0), placed = Object.values(p.components).some(q => q.board), scene = useMemo(() => placed ? boardPrims(p, []) : undefined, [p]), k = scene ? Math.min(40 / (scene.box.x2 - scene.box.x1), 33 / (scene.box.y2 - scene.box.y1)) : 1
-  useLayoutEffect(() => { const f = () => { const s = belt.current?.querySelector<HTMLElement>('[aria-selected=true] .slot'); if (s) setX(s.offsetLeft + (s.offsetParent === belt.current ? 0 : (s.offsetParent as HTMLElement).offsetLeft)) }; f(); const o = new ResizeObserver(f); o.observe(belt.current!); return () => o.disconnect() }, [view, placed])
-  const err = (l?: { severity: string }[]) => l?.some(f => f.severity === 'error') ? 'bad' : l?.some(f => f.severity === 'warning') ? 'warn' : 'good', open = c?.drc ? c.drc.total - c.drc.routed : 0, parts = Object.keys(p.components).length > 0
-  const lamp: Partial<Record<View, [string, string]>> = !c || !parts ? {} : { circuit: [err(c.erc), 'wiring'], board: !placed ? ['', 'not laid out'] : [open ? 'warn' : err(c.drc?.findings), 'layout'], code: Object.keys(p.firmware.files).length ? [err(c.firmware.findings), 'pins'] : ['', 'no code yet'], make: placed && !open && err([...c.erc, ...(c.drc?.findings ?? [])]) !== 'bad' ? ['good', 'ready to order'] : ['', 'not ready'] }, words: Record<string, string> = { good: 'no problems', warn: 'things to look at', bad: 'errors', '': '' }
-  return <div className={`belt ${scene ? 'loaded' : ''}`} role="tablist" aria-label="Stations" ref={belt}>{STATIONS.map(([v, n, i], j) => <button key={v} className="station" role="tab" aria-selected={v === view} aria-label={`${n}${lamp[v]?.[0] ? `, ${words[lamp[v]![0]]}` : ''}`} title={`${n}, ${j + 1}`} onClick={() => set({ view: v })}><span className="slot"><Icon n={i} size={22} />{lamp[v]?.[0] && v !== view && <i className={`lamp ${lamp[v]![0]}`} />}</span><span>{n}</span></button>)}{scene && <span className="carrier" style={{ transform: `translateX(${x}px)` }} aria-hidden="true"><Still scene={scene} k={k} label="" /></span>}</div>
+
+function Stage({ v }: { v: View }) { return <Suspense fallback={<div className="view page-view"><p className="empty">Loading</p></div>}>{v === 'circuit' ? <Circuit /> : v === 'board' ? <Board /> : v === 'body' ? <BodyView /> : v === 'code' ? <Code /> : v === 'test' ? <Test /> : <Make />}</Suspense> }
+
+/** The panels a person had open, and any view the address asks for. */
+function layout(): Partial<State> {
+  const kept = JSON.parse(sessionStorage.studio ?? '{}') as Partial<Pick<State, 'view' | 'second' | 'side' | 'dock' | 'test'>>, ask = new URLSearchParams(location.search), wide = innerWidth > 1100, view = ask.get('view') as View | null
+  if (location.search) history.replaceState(null, '', location.pathname)
+  return {
+    view: STAGES.some(s => s[0] === view) ? view! : kept.view ?? 'circuit', test: (ask.get('test') as TestMode | null) ?? kept.test ?? 'sim',
+    second: wide ? kept.second : undefined, dock: innerWidth > 1240 ? 'dock' in kept ? kept.dock : 'library' : undefined,
+    side: (ask.get('panel') as SideTab | null) ?? (wide ? 'side' in kept ? kept.side : 'inspect' : undefined),
+  }
 }
+
 function Studio({ id }: { id: string }) {
-  const p = use(s => s.project), checks = use(s => s.checks), role = use(s => s.role), pv = use(s => s.preview), props = use(s => s.proposals), who = use(s => s.who), online = use(s => s.online), job = use(s => s.job), un = use(s => s.undo.length), re = use(s => s.redo.length), view = use(s => s.view), second = use(s => s.second), side = use(s => s.side), [err, setErr] = useState(''), [split, setSplit] = useState('1fr'), [keys, setKeys] = useState(false), box = useRef<HTMLDivElement>(null)
-  useEffect(() => { const v = JSON.parse(sessionStorage.studio ?? '{}') as { view?: View; second?: View; side?: SideTab }; set({ view: v.view ?? 'circuit', second: innerWidth > 1100 ? v.second : undefined, side: innerWidth > 1100 ? 'side' in v ? v.side : 'inspect' : undefined }); openProject(id).then(() => { const q = new URLSearchParams(location.search); if (q.has('new')) { history.replaceState(null, '', location.pathname) } }).catch(e => setErr((e as Error).message)); return closeProject }, [id])
-  useEffect(() => { active.view = view; sessionStorage.studio = JSON.stringify({ view, second, side: side ?? null }) }, [view, second, side]); useEffect(() => { if (p) document.title = `${p.name} - Fiducial` }, [p?.name])
-  useEffect(() => { const old: Record<string, View> = { simulate: 'test', bench: 'test' }, k = (e: KeyboardEvent) => { if (typing(e)) return; const mod = e.ctrlKey || e.metaKey; if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); void (e.shiftKey ? redo() : undo()) } else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); void redo() } else if (!mod && !e.altKey && /^[1-6]$/.test(e.key)) set({ view: STATIONS[+e.key - 1][0] }); else if (e.key === '?') setKeys(true); else if (e.key === '/') { e.preventDefault(); dispatchEvent(new Event('fiducial-cli')) } }, v = (e: Event) => { const d = (e as CustomEvent).detail; set({ view: old[d] ?? d }) }, s = (e: Event) => set({ side: (e as CustomEvent).detail }); addEventListener('keydown', k); addEventListener('fiducial-view', v); addEventListener('fiducial-side', s); return () => { removeEventListener('keydown', k); removeEventListener('fiducial-view', v); removeEventListener('fiducial-side', s) } }, [])
-  if (err) return <div className="app"><header className="line"><Brand /></header><main className="page"><h1>This board did not open</h1><p className="muted" style={{ margin: '10px 0 16px' }}>{err}</p><a className="button" href="/" onClick={go}>Back to your boards</a></main></div>
-  if (!p) return <div className="app"><header className="line"><Brand /></header></div>
-  const all = [...(checks?.erc ?? []), ...(checks?.drc?.findings ?? []), ...(checks?.firmware.findings ?? [])], bad = all.filter(f => f.severity === 'error').length, warn = all.length - bad, can = role === 'owner' || role === 'editor', two = second && second !== view, mode = view === 'circuit' || view === 'board' ? view : two && (second === 'circuit' || second === 'board') ? second : undefined
-  const drag = (e: React.PointerEvent) => { const el = box.current!, r = el.getBoundingClientRect(), t = e.currentTarget as HTMLElement; t.setPointerCapture(e.pointerId); const mv = (v: PointerEvent) => setSplit(`${Math.min(r.width * 0.7, Math.max(300, v.clientX - r.left))}px`), up = () => { t.removeEventListener('pointermove', mv); t.removeEventListener('pointerup', up) }; t.addEventListener('pointermove', mv); t.addEventListener('pointerup', up) }, name = STATIONS.find(x => x[0] === view)![1]
-  return <div className="app"><header className="line"><Brand /><input className="title" aria-label="Board name" defaultValue={p.name} key={p.name} disabled={!can} onBlur={e => { const v = e.target.value.trim(); if (v && v !== p.name) edit([{ op: 'set_meta', patch: { name: v } }], `Renamed to ${v}`); else e.target.value = p.name }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
-    <Belt view={view} /><div className="end">{!online && <span className="small danger" role="status">Offline</span>}{who.length > 1 && <span className="tag">{who.length} here</span>}{!can && <span className="tag">{role}</span>}<button className="bare tower" aria-live="polite" title="Show the checks" onClick={() => { select({}); set({ side: 'inspect' }) }}><i className={`lamp ${!checks ? '' : bad ? 'bad' : warn ? 'warn' : 'good'}`} /><span className="words">{!checks ? 'Checking' : bad ? `${bad} ${bad === 1 ? 'error' : 'errors'}` : warn ? `${warn} to look at` : 'All clear'}</span></button><Tool icon="undo" label="Undo" keys="Ctrl Z" disabled={!un || !can} act={() => void undo()} /><Tool icon="redo" label="Redo" keys="Ctrl Shift Z" disabled={!re || !can} act={() => void redo()} />{innerWidth > 1100 && <Tool icon="split" label={two ? 'One view' : 'Two views'} on={!!two} act={() => set({ second: two ? undefined : view === 'board' ? 'circuit' : 'board' })} />}<Tool icon="keys" label="Commands and keys" keys="?" act={() => setKeys(true)} /><Tool icon="side" label={side ? 'Hide the panel' : 'Show the panel'} on={!!side} act={() => set({ side: side ? undefined : 'inspect' })} /></div>
-    {job && <div className="progress" role="progressbar" aria-label={job.title} aria-valuenow={job.done} aria-valuemax={job.total || 100}><i style={{ width: job.total ? `${Math.max(4, 100 * job.done / job.total)}%` : '30%' }} /></div>}</header>
-    <div className={`studio ${two ? '' : 'solo'} ${side ? '' : 'noside'}`} ref={box} style={{ '--split': split } as React.CSSProperties}><main className="pane" aria-label={name} onPointerEnter={() => { active.view = view }} onFocus={() => { active.view = view }}><Station v={view} key={view} /><CommandLine />{pv && <span className="hint" style={{ bottom: 'auto', top: 34 }}>Suggestion{props.find(q => q.id === pv.id) ? `: ${props.find(q => q.id === pv.id)!.title}` : ''}</span>}</main>{two && <><div className="divider" role="separator" aria-orientation="vertical" aria-label="Resize the views" tabIndex={0} onPointerDown={drag} onDoubleClick={() => setSplit('1fr')} onKeyDown={e => { const r = box.current!.firstElementChild!.getBoundingClientRect().width; if (e.key === 'ArrowLeft') setSplit(`${r - 40}px`); if (e.key === 'ArrowRight') setSplit(`${r + 40}px`) }} /><section className="pane second" aria-label="Second view" onPointerEnter={() => { active.view = second! }} onFocus={() => { active.view = second! }}><Station v={second!} key={second} /><select className="which" aria-label="What the second view shows" value={second} onChange={e => set({ second: e.target.value as View })}>{STATIONS.filter(q => q[0] !== view).map(q => <option key={q[0]} value={q[0]}>{q[1]}</option>)}</select></section></>}{side && <Side tab={side} />}{mode && <Feeder mode={mode} />}</div>{keys && <Keys close={() => setKeys(false)} />}</div>
+  const p = use(s => s.project), role = use(s => s.role), pv = use(s => s.preview), props = use(s => s.proposals), who = use(s => s.who), un = use(s => s.undo.length), re = use(s => s.redo.length), view = use(s => s.view), second = use(s => s.second), side = use(s => s.side), dock = use(s => s.dock), test = use(s => s.test)
+  const [err, setErr] = useState(''), [split, setSplit] = useState('1fr'), [keys, setKeys] = useState(false), first = useRef<HTMLElement>(null), bench = useRef<HTMLDivElement>(null)
+  useEffect(() => { set(layout()); openProject(id).catch(e => setErr((e as Error).message)); return closeProject }, [id])
+  useEffect(() => { active.view = view; sessionStorage.studio = JSON.stringify({ view, second, side: side ?? null, dock: dock ?? null, test }) }, [view, second, side, dock, test])
+  useEffect(() => { if (p) document.title = `${p.name} - Fiducial` }, [p?.name])
+  useEffect(() => {
+    const old: Record<string, View> = { simulate: 'test', bench: 'test' }
+    const k = (e: KeyboardEvent) => {
+      if (typing(e)) return; const mod = e.ctrlKey || e.metaKey
+      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); void (e.shiftKey ? redo() : undo()) }
+      else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); void redo() }
+      else if (!mod && !e.altKey && /^[1-6]$/.test(e.key)) set({ view: STAGES[+e.key - 1][0] })
+      else if (e.key === '?') setKeys(true)
+      else if (e.key === '/') { e.preventDefault(); dispatchEvent(new Event('fiducial-cli')) }
+    }
+    const v = (e: Event) => { const d = (e as CustomEvent).detail; set({ view: old[d] ?? d }) }, s = (e: Event) => set({ side: (e as CustomEvent).detail })
+    addEventListener('keydown', k); addEventListener('fiducial-view', v); addEventListener('fiducial-side', s)
+    return () => { removeEventListener('keydown', k); removeEventListener('fiducial-view', v); removeEventListener('fiducial-side', s) }
+  }, [])
+  if (err) return <div className="app"><header className="topbar"><div className="start"><Brand /></div></header><main className="page"><h1>This project did not open</h1><p className="muted">{err}</p><p><a className="button" href="/" onClick={go}>Back to your projects</a></p></main></div>
+  if (!p) return <div className="app" aria-busy="true"><header className="topbar"><div className="start"><Brand /></div></header></div>
+
+  const can = role === 'owner' || role === 'editor', two = !!second && second !== view, drawn = (v?: View) => v === 'circuit' || v === 'board' ? v : undefined, mode = drawn(view) ?? (two ? drawn(second) : undefined), docked = !!dock && (!!mode || view === 'body')
+  const resize = (e: React.PointerEvent) => {
+    const left = first.current!.getBoundingClientRect().left, most = bench.current!.clientWidth * 0.6, t = e.currentTarget as HTMLElement; t.setPointerCapture(e.pointerId)
+    const mv = (v: PointerEvent) => setSplit(`${Math.min(most, Math.max(300, v.clientX - left))}px`), up = () => { t.removeEventListener('pointermove', mv); t.removeEventListener('pointerup', up) }
+    t.addEventListener('pointermove', mv); t.addEventListener('pointerup', up)
+  }
+  const nudge = (e: React.KeyboardEvent) => { const w = first.current!.getBoundingClientRect().width; if (e.key === 'ArrowLeft') setSplit(`${w - 40}px`); if (e.key === 'ArrowRight') setSplit(`${w + 40}px`) }
+  const rename = (e: React.FocusEvent<HTMLInputElement>) => { const v = e.target.value.trim(); if (v && v !== p.name) edit([{ op: 'set_meta', patch: { name: v } }], `Renamed to ${v}`); else e.target.value = p.name }
+  return (
+    <div className="app studio">
+      <header className="topbar">
+        <div className="start"><Brand /><span className="slash" aria-hidden="true">/</span><input className="title" aria-label="Project name" defaultValue={p.name} key={p.name} disabled={!can} onBlur={rename} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /></div>
+        <StageTabs />
+        <div className="end">
+          {who.length > 1 && <span className="tag">{who.length} here</span>}{!can && <span className="tag">{role}</span>}
+          <Tool icon="undo" label="Undo" keys="Ctrl Z" disabled={!un || !can} act={() => void undo()} /><Tool icon="redo" label="Redo" keys="Ctrl Shift Z" disabled={!re || !can} act={() => void redo()} />
+          <span className="bar" aria-hidden="true" />
+          <Tool icon="keys" label="Commands and keys" keys="?" act={() => setKeys(true)} />
+          <Tool icon="dock" label={docked ? 'Hide the navigator' : 'Show the navigator'} on={docked} disabled={!mode && view !== 'body'} act={() => set({ dock: dock ? undefined : 'library' })} />
+          <span className="onlywide"><Tool icon="split" label={two ? 'One view' : 'Two views'} on={two} act={() => set({ second: two ? undefined : view === 'board' ? 'circuit' : 'board' })} /></span>
+          <Tool icon="side" label={side ? 'Hide the inspector' : 'Show the inspector'} on={!!side} act={() => set({ side: side ? undefined : 'inspect' })} />
+        </div>
+      </header>
+      <div className={`bench ${docked ? 'docked' : ''} ${two ? 'two' : ''} ${side ? 'sided' : ''}`} ref={bench} style={{ '--split': split } as React.CSSProperties}>
+        {docked && <Dock tab={dock!} mode={mode} />}
+        <main className="pane" ref={first} aria-label={STAGES.find(x => x[0] === view)![1]} onPointerEnter={() => { active.view = view }} onFocus={() => { active.view = view }}>
+          <Stage v={view} key={view} /><CommandLine />
+          {pv && <p className="hint top">Showing a suggestion{props.find(q => q.id === pv.id) ? `: ${props.find(q => q.id === pv.id)!.title}` : ''}</p>}
+        </main>
+        {two && <>
+          <div className="divider" role="separator" aria-orientation="vertical" aria-label="Resize the views" tabIndex={0} onPointerDown={resize} onDoubleClick={() => setSplit('1fr')} onKeyDown={nudge} />
+          <section className="pane second" aria-label="Second view" onPointerEnter={() => { active.view = second! }} onFocus={() => { active.view = second! }}>
+            <header className="panelbar"><select className="which" aria-label="What the second view shows" value={second} onChange={e => set({ second: e.target.value as View })}>{STAGES.filter(q => q[0] !== view).map(q => <option key={q[0]} value={q[0]}>{q[1]}</option>)}</select><span className="grow" /><Tool icon="close" label="Close the second view" act={() => set({ second: undefined })} /></header>
+            <Stage v={second!} key={second} />
+          </section></>}
+        {side && <Side tab={side} />}
+      </div>
+      <StatusBar />
+      {keys && <Keys close={() => setKeys(false)} />}
+    </div>
+  )
 }
-function Jump({ close }: { close: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null), [q, setQ] = useState(''), [i, setI] = useState(0), [boards, setBoards] = useState<ProjectCard[]>([]); useEffect(() => { ref.current?.showModal(); void api<ProjectCard[]>('/projects').then(setBoards).catch(() => {}) }, [])
-  const list: [string, string, string][] = [...boards.map((b): [string, string, string] => [b.name, 'Board', `/p/${b.id}`]), ...PAGES.map(([k, n]): [string, string, string] => [n, 'Page', '/' + k])], hits = list.filter(x => q.toLowerCase().split(/\s+/).every(w => (x[0] + ' ' + x[1]).toLowerCase().includes(w))).slice(0, 12), run = (x?: (typeof list)[0]) => { if (x) { close(); go(x[2]) } }
-  return <dialog ref={ref} onClose={close}><div className="stack"><input autoFocus aria-label="Board or page" placeholder="Board or page" value={q} onChange={e => { setQ(e.target.value); setI(0) }} onKeyDown={e => { if (e.key === 'ArrowDown') { setI(Math.min(hits.length - 1, i + 1)); e.preventDefault() } if (e.key === 'ArrowUp') { setI(Math.max(0, i - 1)); e.preventDefault() } if (e.key === 'Enter') run(hits[i]) }} /><div className="list" role="listbox" aria-label="Results">{hits.map((x, k) => <button key={x[2]} role="option" aria-selected={k === i} onClick={() => run(x)}><span>{x[0]} <span className="source">{x[1]}</span></span></button>)}{!hits.length && <p className="empty">Nothing matches.</p>}</div></div></dialog>
-}
+
 // Canvas text only uses a font once it is loaded, so ask for it and redraw.
-void Promise.all(["12px 'Commit Mono'", "600 12px 'Archivo Variable'"].map(f => document.fonts.load(f))).then(() => dispatchEvent(new Event('fiducial-theme')))
+void Promise.all(["12px 'JetBrains Mono Variable'", "600 12px 'Geist Variable'", "450 12px 'Geist Variable'"].map(f => document.fonts.load(f))).then(() => dispatchEvent(new Event('fiducial-theme')))
 applyTheme(); createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)

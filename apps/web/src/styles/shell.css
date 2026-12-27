@@ -1,0 +1,50 @@
+.app { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+
+/* The one bar on top of every screen */
+.topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: var(--3); height: var(--topbar); padding: 0 var(--3); background: var(--surface); border-bottom: 1px solid var(--border); position: relative; z-index: 20; }
+.app:not(.studio) > .topbar { grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr); }
+.topbar > .start { display: flex; align-items: center; gap: var(--4); min-width: 0; height: 100%; }
+.topbar > .end { display: flex; align-items: center; justify-content: end; gap: 2px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 0.875rem; letter-spacing: -0.012em; text-decoration: none; padding: 4px 6px; border-radius: var(--r); }
+.mainnav { display: flex; gap: 2px; }
+.mainnav a { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border-radius: var(--r); color: var(--text-2); font-weight: 500; text-decoration: none; transition: background-color var(--quick), color var(--quick); }
+.mainnav a:hover { color: var(--text); background: var(--hover); }
+.mainnav a[aria-current] { color: var(--text); background: var(--press); }
+.mainnav a[aria-current] .icon { color: var(--accent-ink); }
+.finder { width: clamp(220px, 27vw, 400px); height: 32px; justify-content: start; gap: 8px; color: var(--placeholder); font-weight: 400; background: var(--inset); padding: 0 6px 0 10px; }
+.finder > span { text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.tool[aria-current] { color: var(--text); background: var(--press); }
+.anchor { position: relative; }
+.badge { position: absolute; right: 6px; top: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
+.avatar { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: var(--t-xs); font-weight: 600; color: var(--text); background: var(--elevated); box-shadow: inset 0 0 0 1px var(--border-2); }
+.pophead { display: flex; align-items: center; gap: var(--2); padding: var(--3) var(--4); border-bottom: 1px solid var(--border); min-height: 48px; }
+.popbody { padding: var(--3) var(--4); }
+.profile .popover { width: 300px; }
+.list.pad { padding: 6px; }
+.list.line { border-top: 1px solid var(--border); }
+.list .empty { padding: 10px; }
+
+.palette { width: min(640px, calc(100vw - 24px)); margin-top: 11vh; background: var(--elevated); max-height: 68vh; overflow: hidden; }
+.palette[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.palettefield { display: flex; align-items: center; gap: 10px; padding: 0 var(--4); border-bottom: 1px solid var(--border); color: var(--text-2); }
+.palettefield input { background: none; box-shadow: none !important; padding: 0; min-height: 50px; font-size: var(--t-lg); }
+.palette .list { overflow: auto; align-content: start; }
+.grouphead { font-size: var(--t-xs); font-weight: 500; color: var(--text-2); padding: 10px 10px 4px; }
+.list > .hit { display: grid; grid-template-columns: 26px minmax(0, max-content) minmax(0, 1fr); gap: 10px; min-height: 34px; padding: 4px 10px; }
+.hit > .icon { justify-self: center; color: var(--text-2); }
+.chip { display: grid; place-items: center; background: var(--tile); border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+.hit .chip { height: 24px; }
+.sectionhead { display: flex; align-items: center; gap: var(--2); font-size: var(--t-xs); line-height: 1.4; font-weight: 500; color: var(--text-2); }
+
+@media (max-width: 1240px) { .mainnav a .icon { display: none; } }
+@media (max-width: 960px) {
+  .mainnav a { padding: 0 9px; } .mainnav a .icon { display: block; } .mainnav a span { display: none; } .brand span { display: none; }
+  .finder { width: 100%; min-width: 0; } .finder kbd { display: none; } .topbar { gap: var(--2); } .app:not(.studio) > .topbar { grid-template-columns: auto minmax(0, 1fr) auto; } .app:not(.studio) > .topbar { grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr); }
+.topbar > .start { gap: var(--1); }
+}
+@media (max-width: 720px) {
+  .topbar { padding: 0 6px; } .mainnav a { height: 40px; padding: 0 8px; } .finder { width: 40px; min-width: 40px; height: 40px; padding: 0; justify-content: center; justify-self: end; background: none; box-shadow: none; } .finder > span { display: none; }
+  .anchor { position: static; } .popover { right: 8px; top: calc(var(--topbar) + 4px); }
+}
+@media (max-width: 400px) { .app:not(.studio) > .topbar { grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr); }
+.topbar > .start { gap: 0; } .brand { padding: 4px; } .mainnav a { padding: 0 7px; } .topbar .end .tool { width: 34px; } }

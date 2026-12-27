@@ -11,9 +11,11 @@ A fiducial is the copper dot every machine on an assembly line aligns to. Here t
 | Android app | works by itself: circuits, layout, checks, simulation, 3D and factory files on the phone, with sync to a computer | see [docs/android.md](docs/android.md) |
 | MCP server | 46 tools that let an AI client work on the same projects | see [docs/agents.md](docs/agents.md) |
 
-![The studio on the computer: finished layouts side by side in one factory panel, the smallest one marked](docs/images/studio.png)
+![The studio on the computer: a finished board with its layers, parts and properties](docs/images/studio.png)
 
-| Circuit | Board | Comparing layouts |
+![The project launcher: every board with its size, parts, main chip and state](docs/images/launcher.png)
+
+| Phone: circuit | Phone: board | Phone: comparing layouts |
 |---|---|---|
 | ![The circuit on the phone](docs/images/phone-circuit.png) | ![The board on the phone](docs/images/phone-board.png) | ![Finished layouts side by side in one panel](docs/images/phone-compare.png) |
 
@@ -32,25 +34,19 @@ npm start            # http://127.0.0.1:4600
 ```
 
 `npm run desktop` opens the same thing as a desktop app. The first start downloads Electron (about 115 MB, checked against its published checksum) into `~/.cache/fiducial`. 
-The agents need a model. Any one of these will do:
-
-```sh
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-```
-
-or a key pasted under Settings, or any OpenAI-compatible server, including local ones such as Ollama. Everything apart from the agents and photo recognition works without a model.
+The agents need a model. Under Settings, AI, connect OpenAI, Google Gemini, Claude or OpenRouter with your own key, a local model in Ollama or LM Studio, or any other server that speaks the OpenAI chat format. Then choose a model from its list. Everything apart from the agents and photo recognition works without a model.
 
 Firmware builds need `arduino-cli` or PlatformIO with the board package for your controller. Settings shows which tools were found.
 
 ## What it does
 
-- **Circuit.** 21,806 parts and their footprints from the KiCad libraries. Electrical rules, supply loads, pin conflicts.
-- **Board.** Placement, routing, copper pours, design rules, trace impedance and current, drop along a supply net. Gerber, drill, assembly and KiCad files.
-- **Optimizer.** Makes complete layouts, routed and checked, and lays them side by side in one factory panel with what was measured: size, copper, vias and the hottest spot. You break off the one you want.
+- **Schematic.** 21,806 parts and their footprints from the KiCad libraries. Electrical rules, supply loads, pin conflicts.
+- **PCB.** Placement, routing, copper pours, design rules, trace impedance and current, drop along a supply net. Gerber, drill, assembly and KiCad files.
+- **Optimizer.** Makes complete layouts, routed and checked, and shows them side by side at one scale with what was measured: size, copper, vias and the hottest spot. You use the one you want.
 - **Command line.** `move U3 10 5`, `R4 = 4k7`, `align left R1 R2 R3`, `connect U1.4 R2.1 as SDA`. What is not a command goes to an agent. The same line is on the phone.
 - **Simulation.** ngspice: resting point, transient, AC, sweeps and Monte Carlo. Parts without a model are left out and named.
 - **Firmware.** Code generated from the wiring, an editor, builds, flashing. ATmega328P programs also run on a virtual bench against simulated sensors.
-- **Bench.** Serial console with live plots. Logic captures decoded as I2C, SPI, UART or CAN and matched to the parts on the board.
+- **Test.** Serial console with live plots. Logic captures decoded as I2C, SPI, UART or CAN and matched to the parts on the board.
 - **3D.** Published part models, a parametric enclosure with clearances and collisions, a first estimate of heat. STEP, STL and GLB.
 - **Research.** arXiv, Crossref, OpenAlex, Semantic Scholar, PubMed and GitHub, into a report in which every statement names its source. Only abstracts and open metadata are read.
 - **Agents.** Thirteen specialists and your own workflows. They work on a copy and send you a proposal with the checks before and after. Nothing changes until a person approves it, and every revision can be brought back.

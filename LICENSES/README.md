@@ -4,8 +4,10 @@
 |---|---|---|
 | KiCad symbol and footprint libraries 9.0.0 | `data/library.sqlite`, converted by `scripts/ingest-kicad.ts` | CC BY-SA 4.0 with the KiCad exception: `KiCad-libraries.md`, `CC-BY-SA-4.0.txt` |
 | KiCad 3D models (packages3D) | downloaded when a board first needs them, into the cache folder | the same |
-| Archivo typeface | web bundle, `apps/android/app/src/main/res/font` (three fixed cuts of the variable font) | SIL Open Font License 1.1: `Archivo-OFL.txt` |
-| Commit Mono typeface | the same places | SIL Open Font License 1.1: `CommitMono-OFL.txt` |
+| Geist typeface | web bundle | SIL Open Font License 1.1: `Geist-OFL.txt` |
+| JetBrains Mono typeface | web bundle | SIL Open Font License 1.1: `JetBrainsMono-OFL.txt` |
+| Archivo typeface | `apps/android/app/src/main/res/font` (three fixed cuts of the variable font) | SIL Open Font License 1.1: `Archivo-OFL.txt` |
+| Commit Mono typeface | the same folder | SIL Open Font License 1.1: `CommitMono-OFL.txt` |
 | OpenCascade, through `replicad-opencascadejs` | npm package, loaded as a separate WASM file (`cad.wasm` in the Android app) | LGPL 2.1: `LGPL-2.1.txt` |
 | ngspice, through `eecircuit-engine` | npm package, run as WASM | wrapper MIT, ngspice mostly BSD, see the package |
 | Clipper, through `clipper-lib` | npm package | Boost Software License |

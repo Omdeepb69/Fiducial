@@ -14,6 +14,7 @@ import { COMMANDS, readCommand, score, type Goal } from '../../core/src/command.
 import { HttpError, type Scope, type Session } from './store.ts'
 import type { Ai, AiEvent } from './ai.ts'
 import { checks, Draft, propose, replaceOps, type Services } from './tools.ts'
+import { summarize, type Summary } from './summary.ts'
 
 export class File { body: Uint8Array | string; name: string; type: string; constructor(body: Uint8Array | string, name: string, type = 'application/octet-stream') { this.body = body; this.name = name; this.type = type } }
 export interface Req { m: RegExpExecArray; q: URLSearchParams; body: Record<string, never>; s: Session; ip: string; remote: boolean; cookie(header: string): void }
@@ -29,6 +30,17 @@ export function createApi(svc: Services, ai: Ai, send: Send) {
   const pub = (p: Project) => p
   const commit = (r: Req, ops: Op[], summary?: string, base?: number) => { const p = store.commit(r.m[1], ops, r.s.user.name, summary, base); changed(p.id, r.s.tokenId); return p }
   const job = async <T>(project: string, kind: string, title: string, run: (progress: (p: { done: number; total: number }) => void) => Promise<T>): Promise<T> => { const id = uid('j'), j = { kind, project, title, started: Date.now(), state: 'running' as 'running' | 'done' | 'failed', note: '' }; jobs.set(id, j); if (jobs.size > 40) jobs.delete(jobs.keys().next().value!); const tell = (x: object = {}) => send({ type: 'job', id, ...j, ...x }, canRead(project)); tell(); try { const v = await run(p => tell({ progress: p })); j.state = 'done'; return v } catch (e) { j.state = 'failed'; j.note = (e as Error).message; throw e } finally { tell() } }
+
+  // A card runs the layout rules, so it is kept until the design changes. The quick form skips them, to have a picture at once.
+  const cards = new Map<string, Summary>()
+  const card = async (p: Project, quick: boolean) => {
+    const known = cards.get(p.id); if (known?.rev === p.rev) return known
+    if (quick) return summarize(p)
+    const placed = Object.values(p.components).some(c => c.board), d = placed ? await pool.run('drc', p, undefined as never) : undefined
+    const made = summarize(p, d && { findings: d.findings, routed: d.connectivity.routed, total: d.connectivity.total })
+    if (cards.size > 200) cards.delete(cards.keys().next().value!)
+    cards.set(p.id, made); return made
+  }
 
   // Projects
   on('GET', '/projects', 'read', r => store.list(r.s.user.id))
@@ -72,6 +84,7 @@ export function createApi(svc: Services, ai: Ai, send: Send) {
 
   // Engineering
   on('GET', '/projects/:id/checks', 'read', async r => { const p = P(r, 'read'), placed = Object.values(p.components).some(c => c.board), d = placed ? await pool.run('drc', p, undefined as never) : undefined; return { rev: p.rev, erc: runErc(p), power: powerTree(p), firmware: firmwareDrift(p), pins: mcuPins(p), drc: d && { findings: d.findings, airwires: d.connectivity.airwires, routed: d.connectivity.routed, total: d.connectivity.total, fills: d.fills, ms: d.ms } } })
+  on('GET', '/projects/:id/card', 'read', r => card(P(r, 'read'), r.q.has('quick')))
   on('GET', '/projects/:id/scene/:view', 'read', r => { const p = P(r, 'read'); return { rev: p.rev, ...(r.m[2] === 'board' ? boardPrims(p) : schematicPrims(p, r.q.get('sheet') ?? 'main')) } })
   on('GET', '/projects/:id/summary', 'read', async r => { const p = P(r, 'read'); return { id: p.id, name: p.name, description: p.description, rev: p.rev, role: store.role(p.id, r.s.user.id), requirements: p.requirements, checks: await checks(p, svc), components: Object.values(p.components).map(c => ({ id: c.id, ref: c.ref, value: c.value, part: c.part, block: c.block ?? '', footprint: c.footprint })), findings: runErc(p), sims: p.sims, references: p.references, files: Object.keys(p.firmware.files), size: p.board.outline } })
   on('GET', '/projects/:id/component/:cid', 'read', r => { const p = P(r, 'read'), c = p.components[r.m[2]]; if (!c) throw new HttpError(404, 'That component is not in this revision'); const d = p.parts[c.part]; return { ...c, description: d.description, datasheet: d.datasheet, provenance: d.provenance, specs: d.specs ?? {}, pins: d.pins.filter(q => !q.hidden).map(q => ({ num: q.num, name: q.name, type: q.type, net: Object.values(p.nets).find(n => n.pins.some(k => k[0] === c.id && k[1] === q.num))?.name ?? '' })), findings: runErc(p).filter(f => f.components?.includes(c.id)) } })
@@ -123,6 +136,7 @@ export function createApi(svc: Services, ai: Ai, send: Send) {
   // AI
   on('GET', '/ai', 'read', r => ({ ...ai.publicSettings(r.s.user.id), usage: store.usage(r.s.user.id) }))
   on('PUT', '/ai', 'admin', r => { ai.save(r.s.user.id, r.body as never); return ai.publicSettings(r.s.user.id) })
+  on('POST', '/ai/check', 'admin', r => ai.check(r.body as never))
   on('GET', '/ai/models/:id', 'admin', r => ai.models(r.s.user.id, r.m[1]))
   on('GET', '/projects/:id/chat', 'read', r => { P(r, 'read'); return store.chat(r.m[1]) })
   on('POST', '/projects/:id/agent', 'read', r => { const role = store.require(r.m[1], r.s.user.id, 'read'), id = uid('x'), text = String(r.body.text ?? '').trim(); if (!text) throw new HttpError(400, 'Say what you need'); const canEdit = r.s.scopes.includes('edit') && (role === 'owner' || role === 'editor'), project = r.m[1], to = (e: AiEvent) => send(e, c => c.s.user.id === r.s.user.id); void job(project, 'agent', text.slice(0, 80), () => ai.run({ id, user: r.s.user, project, agent: r.body.agent, workflow: r.body.workflow, text, context: r.body.context, canEdit }, to)).catch(() => {}); return { run: id } })

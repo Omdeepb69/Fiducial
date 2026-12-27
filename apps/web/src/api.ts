@@ -7,8 +7,9 @@ import type { Filled } from '../../../packages/core/src/pour.ts'
 import type { RailLoad } from '../../../packages/core/src/erc.ts'
 import type { Drift, McuPins } from '../../../packages/core/src/firmware.ts'
 import type { ProjectCard, Proposal, Role } from '../../../packages/server/src/store.ts'
+import type { Summary } from '../../../packages/server/src/summary.ts'
 
-export type { ProjectCard, Role }
+export type { ProjectCard, Role, Summary }
 export type ProposalCard = Omit<Proposal, 'ops'> & { count: number; projectName?: string }
 export interface Checks { rev: number; erc: Finding[]; power: RailLoad[]; firmware: { drift: Drift[]; findings: Finding[] }; pins?: McuPins; drc?: { findings: Finding[]; airwires: Airwire[]; routed: number; total: number; fills: Filled[]; ms: number } }
 /** `comp` is the part that details are shown for. `all` lists every chosen part when there is more than one. `copper` is one track or via. */
@@ -16,18 +17,20 @@ export interface Selection { comp?: string; net?: string; all?: string[]; copper
 export const picked = (s: Selection): string[] => s.all ?? (s.comp ? [s.comp] : [])
 export const pick = (ids: string[]): Selection => ids.length > 1 ? { comp: ids[ids.length - 1], all: ids } : ids.length ? { comp: ids[0] } : {}
 export type View = 'circuit' | 'board' | 'body' | 'code' | 'test' | 'make'
-export type SideTab = 'inspect' | 'list' | 'agent' | 'review' | 'people'
+export type SideTab = 'inspect' | 'agent' | 'review' | 'people'
+export type DockTab = 'library' | 'outline'
+export type TestMode = 'sim' | 'virtual' | 'serial' | 'logic'
 export interface Placing { part: PartDef; fp?: Footprint }
 export interface AgentLog { agent: string; text: string; steps: { name: string; input: unknown; ok?: boolean; preview?: string }[]; state: 'running' | 'done' | 'failed'; proposal?: string }
 export interface Run { id: string; log: AgentLog[]; usd: number | null; tokens: number; done: boolean }
-interface State {
+export interface State {
   user?: { id: string; name: string; handle: string }; hosted: boolean; scopes: string[]; ready: boolean; signedOut: boolean; online: boolean
   project?: Project; role?: Role; checks?: Checks; checking: boolean; proposals: ProposalCard[]; preview?: { id: string; project: Project }
   sel: Selection; hover?: string; op?: Record<string, number>; focus?: { x: number; y: number; n: number; view: View }; undo: number[]; redo: number[]
   who: { name: string; device: string }[]; job?: { title: string; done: number; total: number }; run?: Run; toast?: { text: string; bad: boolean; n: number }; buildLog: string; serial: { t: number; text: string; dir: string }[]; serialState: { open: boolean; path?: string; baud?: number }; tick: number
-  view: View; second?: View; side?: SideTab; placing?: Placing; goal?: Goal; replay?: number; unit: 'mm' | 'mil'; grid: number; about?: number; trail: boolean; agent: string
+  view: View; second?: View; side?: SideTab; dock?: DockTab; test: TestMode; creating: boolean; placing?: Placing; goal?: Goal; replay?: number; unit: 'mm' | 'mil'; grid: number; about?: number; trail: boolean; agent: string
 }
-let state: State = { hosted: false, scopes: [], ready: false, signedOut: false, online: true, checking: false, proposals: [], sel: {}, undo: [], redo: [], who: [], buildLog: '', serial: [], serialState: { open: false }, tick: 0, view: 'circuit', unit: localStorage.unit === 'mil' ? 'mil' : 'mm', grid: Number(localStorage.grid) || 0.1, trail: false, agent: 'auto' }
+let state: State = { hosted: false, scopes: [], ready: false, signedOut: false, online: true, checking: false, proposals: [], sel: {}, undo: [], redo: [], who: [], buildLog: '', serial: [], serialState: { open: false }, tick: 0, view: 'circuit', test: 'sim', creating: false, unit: localStorage.unit === 'mil' ? 'mil' : 'mm', grid: Number(localStorage.grid) || 0.1, trail: false, agent: 'auto' }
 const subs = new Set<() => void>()
 export const set = (p: Partial<State>) => { state = { ...state, ...p }; for (const f of subs) f() }
 export const get = () => state
@@ -48,6 +51,8 @@ export function download(path: string) { const a = document.createElement('a'); 
 export async function openSession() { try { const s = await api<{ user: State['user']; scopes: string[]; hosted: boolean }>('/session'); set({ user: s.user, scopes: s.scopes, hosted: s.hosted, ready: true, signedOut: false }); live() } catch { const st = await api<{ hosted: boolean }>('/status').catch(() => ({ hosted: false })); set({ ready: true, signedOut: true, hosted: st.hosted }) } }
 
 let ws: WebSocket | undefined, retry = 500
+// A page the browser keeps for the back button would otherwise go on counting as someone in the project.
+addEventListener('pagehide', () => ws?.close())
 function live() {
   if (ws && ws.readyState < 2) return; ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live`)
   ws.onopen = () => { retry = 500; set({ online: true }); if (state.project) { watch(state.project.id); void refresh() } }

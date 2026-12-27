@@ -14,9 +14,10 @@ export const DEFAULTS: AiSettings = { providers: [], routes: {}, limits: { daily
 
 /** USD per million tokens, input and output, first-party API. */
 export const CLAUDE_PRICES: Record<string, [number, number]> = { 'claude-opus-5-6': [4, 20], 'claude-sonnet-5-6': [2, 10], 'claude-haiku-5-5': [0.1, 0.5], 'claude-fable-5-2': [8, 40] }
+/** Services offered in Settings. None of them is a default: the person picks one. */
 export const PRESETS = [
-  { kind: 'anthropic', name: 'Claude', baseUrl: '', models: Object.keys(CLAUDE_PRICES), key: true }, { kind: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', models: [], key: true },
-  { kind: 'openai', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', models: [], key: true }, { kind: 'openai', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', models: [], key: true },
+  { kind: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', models: [], key: true }, { kind: 'openai', name: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', models: [], key: true },
+  { kind: 'anthropic', name: 'Claude', baseUrl: '', models: Object.keys(CLAUDE_PRICES), key: true }, { kind: 'openai', name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', models: [], key: true },
   { kind: 'openai', name: 'Ollama on this computer', baseUrl: 'http://127.0.0.1:11434/v1', models: [], key: false }, { kind: 'openai', name: 'LM Studio on this computer', baseUrl: 'http://127.0.0.1:1234/v1', models: [], key: false },
 ] as const
 
@@ -84,7 +85,15 @@ class ClaudeChat implements Chat {
     }
   }
 }
-const FIX = onPhone ? 'Check the AI key in Settings.' : 'Add or check the key in AI settings, or sign in with "ant auth login".'
+const FIX = 'Check the key in Settings.'
+const ENV: Provider = { id: 'env', kind: 'anthropic', name: 'Claude' }
+const isLocal = (p: Provider) => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])/.test(p.baseUrl ?? '')
+/** Names of models that cannot hold a conversation with tools. They only make the list longer. */
+const NOT_CHAT = /embed|whisper|tts|dall-e|moderation|transcribe|realtime|sora|imagen|gpt-image|veo/i
+function validate(p: Provider) {
+  if (p.kind === 'openai' && !/^https?:\/\//.test(p.baseUrl ?? '')) throw new Error('That service needs a web address')
+  if (p.baseUrl && p.key && /^http:/.test(p.baseUrl) && !isLocal(p)) throw new Error('A key is only sent over HTTPS. Use an https address.')
+}
 function explain(e: unknown): Error {
   if (e instanceof Anthropic.AuthenticationError) return new Error(`Claude rejected the credentials. ${FIX}`)
   if (e instanceof Anthropic.RateLimitError) return new Error('Claude is limiting requests right now. Try again in a minute.')
@@ -107,7 +116,7 @@ class OpenAiChat implements Chat {
       for (const l of lines) { if (!l.startsWith('data:') || l.includes('[DONE]')) continue; let d: { choices?: { delta?: { content?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] }; finish_reason?: string }[]; usage?: { prompt_tokens: number; completion_tokens: number; prompt_tokens_details?: { cached_tokens?: number } } }; try { d = JSON.parse(l.slice(5)) } catch { continue } const c = d.choices?.[0]; if (c?.delta?.content) { text += c.delta.content; onText(c.delta.content) } for (const t of c?.delta?.tool_calls ?? []) { const i = t.index ?? calls.length; calls[i] ??= { id: t.id || `call_${this.messages.length}_${i}`, name: '', args: '' }; if (t.function?.name) calls[i].name += t.function.name; calls[i].args += t.function?.arguments ?? '' } if (c?.finish_reason) finish = c.finish_reason; if (d.usage) { tcache = d.usage.prompt_tokens_details?.cached_tokens ?? 0; tin = d.usage.prompt_tokens - tcache; tout = d.usage.completion_tokens } }
     }
     const list = finish === 'length' ? [] : calls.filter(Boolean); this.messages.push({ role: 'assistant', content: text || null, ...(list.length ? { tool_calls: list.map(c => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } })) } : {}) })
-    const local = /127\.0\.0\.1|localhost/.test(this.p.baseUrl!)
+    const local = isLocal(this.p)
     return { text, calls: list.map(c => { let input: unknown; try { input = JSON.parse(c.args || '{}') } catch { input = { INVALID_JSON: c.args } } return { id: c.id, name: c.name, input } }), usage: { tin, tout, tcache }, usd: local ? 0 : cost(this.p.prices?.[this.r.model], tin, tout, tcache), model: this.r.model, note: finish === 'length' ? 'The answer hit the length limit and was cut short.' : undefined }
   }
 }
@@ -119,20 +128,34 @@ export class Ai {
   constructor(s: Services) { this.s = s }
   settings(user: string): AiSettings { const v = this.s.store.setting<Partial<AiSettings>>(user, 'ai', {}); return { ...DEFAULTS, ...v, limits: { ...DEFAULTS.limits, ...v.limits } } }
   /** Keys never leave the server. The client only learns whether one is stored. */
-  publicSettings(user: string) { const a = this.settings(user); return { ...a, providers: a.providers.map(({ key, ...p }) => ({ ...p, hasKey: !!key })), presets: PRESETS.filter(p => p.key || !onPhone), agents: AGENTS.map(({ prompt: _, ...x }) => { void _; return x }), builtinWorkflows: WORKFLOWS, claudeEnv: claudeEnv() } }
+  publicSettings(user: string) { const a = this.settings(user); return { ...a, providers: a.providers.map(({ key, ...p }) => ({ ...p, hasKey: !!key })), presets: PRESETS.filter(p => p.key || !onPhone), agents: AGENTS.map(({ prompt: _, ...x }) => { void _; return x }), builtinWorkflows: WORKFLOWS, claudeEnv: claudeEnv(), current: this.current(user) } }
+  /** The model agents use unless one has its own, or null while nothing is chosen. */
+  private current(user: string) { try { const { provider: p, route: r } = this.route(user, 'default'); return { provider: p.id, name: p.name, model: r.model, effort: r.effort, priced: isLocal(p) || !!(p.prices?.[r.model] ?? (p.kind === 'anthropic' && CLAUDE_PRICES[r.model])) } } catch { return null } }
   save(user: string, patch: Partial<AiSettings>) {
     const cur = this.settings(user), n: AiSettings = { ...cur, ...patch }
-    if (patch.providers) n.providers = patch.providers.map(p => { if (p.kind === 'openai' && !/^https?:\/\//.test(p.baseUrl ?? '')) throw new Error('That provider needs a web address'); if (p.baseUrl && p.key && /^http:/.test(p.baseUrl) && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])/.test(p.baseUrl)) throw new Error('A key is only sent over HTTPS. Use an https address.'); const old = cur.providers.find(o => o.id === p.id), moved = old && (old.baseUrl ?? '') !== (p.baseUrl ?? ''); return { id: p.id, kind: p.kind, name: p.name, baseUrl: p.baseUrl, prices: p.prices, key: p.key ? this.s.store.seal(p.key) : moved ? undefined : old?.key } })
+    if (patch.providers) n.providers = patch.providers.map(p => { validate(p); const old = cur.providers.find(o => o.id === p.id), moved = old && (old.baseUrl ?? '') !== (p.baseUrl ?? ''); return { id: p.id, kind: p.kind, name: p.name, baseUrl: p.baseUrl, prices: p.prices, key: p.key ? this.s.store.seal(p.key) : moved ? undefined : old?.key } })
     this.s.store.setSetting(user, 'ai', n)
   }
   route(user: string, agent: string): { provider: Provider; route: Route } {
-    const a = this.settings(user), r = a.routes[agent] ?? a.routes.default, claude = a.providers.find(p => p.kind === 'anthropic') ?? { id: 'env', kind: 'anthropic' as const, name: 'Claude' }
-    if (!r) return { provider: claude, route: { provider: claude.id, model: 'claude-opus-5-6', effort: 'medium' } }
-    const p = a.providers.find(x => x.id === r.provider) ?? (r.provider === 'env' ? claude : undefined); if (!p) throw new Error('The provider chosen for this agent was removed. Pick another in AI settings.'); return { provider: p, route: r }
+    const a = this.settings(user), r = a.routes[agent] ?? a.routes.default, claude = a.providers.find(p => p.kind === 'anthropic') ?? (claudeEnv() ? ENV : undefined)
+    // Without a chosen model, only Claude can start: its key or environment names no other model to ask for.
+    if (!r) { if (claude) return { provider: claude, route: { provider: claude.id, model: 'claude-opus-5-6', effort: 'medium' } }; throw new Error(a.providers.length ? 'Choose a model for the agents in Settings.' : 'No AI service is connected. Connect one in Settings.') }
+    const p = a.providers.find(x => x.id === r.provider) ?? (r.provider === 'env' ? claude ?? ENV : undefined); if (!p) throw new Error('The service chosen for this agent was removed. Pick another in Settings.'); if (!r.model) throw new Error('Choose a model for the agents in Settings.'); return { provider: p, route: r }
   }
   private chat(user: string, agent: string, system: string, tools: Tool[]) { const { provider: p, route: r } = this.route(user, agent), key = p.key ? this.s.store.open(p.key) : undefined; return { provider: p, chat: p.kind === 'anthropic' ? new ClaudeChat(p, key, r, system, tools) : new OpenAiChat(p, key, r, system, tools) as Chat } }
-  private guard(user: string) { const l = this.settings(user).limits, t = this.s.store.usage(user).today; if (l.dailyUsd !== null && (t.usd ?? 0) >= l.dailyUsd) throw new Error(`Today's AI spending limit of $${l.dailyUsd} is reached. Raise it in AI settings to continue.`); if (l.dailyTokens !== null && (t.tokens ?? 0) >= l.dailyTokens) throw new Error(`Today's limit of ${l.dailyTokens.toLocaleString('en')} tokens is reached.`) }
-  async models(user: string, id: string): Promise<string[]> { const p = this.settings(user).providers.find(x => x.id === id); if (!p) throw new Error('Save the provider first'); if (p.kind === 'anthropic') return Object.keys(CLAUDE_PRICES); const r = await fetch(p.baseUrl!.replace(/\/$/, '') + '/models', { headers: p.key ? { Authorization: `Bearer ${this.s.store.open(p.key)}` } : {}, signal: AbortSignal.timeout(8000) }).catch(() => { throw new Error(`Could not reach ${p.name}. Is it running?`) }); if (!r.ok) throw new Error(`${p.name} answered ${r.status}`); return ((await r.json()) as { data: { id: string }[] }).data.map(m => m.id) }
+  private guard(user: string) { const l = this.settings(user).limits, t = this.s.store.usage(user).today; if (l.dailyUsd !== null && (t.usd ?? 0) >= l.dailyUsd) throw new Error(`Today's AI spending limit of $${l.dailyUsd} is reached. Raise it in Settings to continue.`); if (l.dailyTokens !== null && (t.tokens ?? 0) >= l.dailyTokens) throw new Error(`Today's limit of ${l.dailyTokens.toLocaleString('en')} tokens is reached.`) }
+  /** Asks a service which models it offers. This also proves that the address and the key work, before anything is saved. */
+  async check(p: Provider): Promise<string[]> {
+    validate(p)
+    if (p.kind === 'anthropic') { const ids: string[] = []; try { for await (const m of new Anthropic({ ...claudeOptions, ...(p.key ? { apiKey: p.key } : {}), maxRetries: 0, timeout: 15000 }).models.list()) ids.push(m.id) } catch (e) { throw explain(e) } return ids }
+    const r = await fetch(p.baseUrl!.replace(/\/$/, '') + '/models', { headers: p.key ? { Authorization: `Bearer ${p.key}` } : {}, signal: AbortSignal.timeout(8000) }).catch(() => { throw new Error(isLocal(p) ? `${p.name} did not answer. Start it and try again.` : `Could not reach ${p.name}.`) })
+    if (r.status === 401 || r.status === 403 || (r.status === 400 && p.key)) throw new Error(`${p.name} did not accept the key.`)
+    if (r.status === 404 || r.status === 405) return [] // Some servers have no list. The model is then typed by hand.
+    if (!r.ok) throw new Error(`${p.name} answered ${r.status}`)
+    const d = await r.json().catch(() => undefined) as { data?: { id: string }[] } | undefined; if (!Array.isArray(d?.data)) throw new Error(`${p.name} did not answer like an AI service. Check the address.`)
+    return d.data.map(m => m.id).filter(m => !NOT_CHAT.test(m))
+  }
+  async models(user: string, id: string): Promise<string[]> { const p = this.settings(user).providers.find(x => x.id === id) ?? (id === 'env' ? ENV : undefined); if (!p) throw new Error('Connect the service first'); return this.check({ ...p, key: p.key ? this.s.store.open(p.key) : undefined }) }
   stop(run: string) { this.runs.get(run)?.abort() }
   active() { return [...this.runs.keys()] }
 
@@ -150,7 +173,7 @@ export class Ai {
         const { provider, chat } = this.chat(o.user.id, ag.id, sys, tools), ctx: Ctx = { s: this.s, user: o.user, draft, agent: ag.name, signal: ac.signal, open: () => { throw new Error('This run is tied to one project') }, propose: async (t, w) => { last = await propose(this.s, draft, o.user.name, ag.name, t, w); draft = new Draft(this.s.store.get(o.project)); ctx.draft = draft; return last } }
         let input: Parameters<Chat['turn']>[0] = { user: [earlier && i === 0 ? `Earlier in this project's conversation:\n${earlier}` : '', o.context ? `What the user has on screen:\n${o.context}` : '', hand && `The previous agent reported:\n${hand}`, st.text].filter(Boolean).join('\n\n---\n\n') }, text = ''
         for (let n = 0; ; n++) {
-          this.guard(o.user.id); if (n >= a.limits.maxTurns) { text += `\n\nStopped after ${n} steps, the limit in AI settings.`; break }
+          this.guard(o.user.id); if (n >= a.limits.maxTurns) { text += `\n\nStopped after ${n} steps, the limit in Settings.`; break }
           const t = await chat.turn(input, d => emit({ ...base(who), event: 'text', text: d }), ac.signal); text = t.text || text; if (t.note) text += `\n\n${t.note}`
           this.s.store.addUsage({ user: o.user.id, provider: provider.name, model: t.model, agent: ag.id, project: o.project, ...t.usage, usd: t.usd }); emit({ ...base(who), event: 'usage', tin: t.usage.tin + t.usage.tcache, tout: t.usage.tout, usd: t.usd })
           if (!t.calls.length) break

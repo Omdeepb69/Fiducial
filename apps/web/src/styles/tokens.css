@@ -1,0 +1,119 @@
+/* Every colour, size and duration in the app comes from here. Dark is the design; light is a considered second. */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces, from the back of the window to the front */
+  --bg: #111214;
+  --surface: #191b1f;
+  --surface-2: #202329;
+  --elevated: #25282e;
+  --inset: #131417;
+  --hover: #ffffff0d;
+  --press: #ffffff14;
+
+  /* Lines */
+  --border: #30343b;
+  --border-2: #4a4f59;
+
+  /* Text */
+  --text: #f1f2f4;
+  --text-2: #a4a8af;
+  --text-3: #747982;
+  --placeholder: #868b94;
+
+  /* Copper. Only for the main action, what is selected, and what an agent touches. */
+  --accent: #d9a441;
+  --accent-hover: #e4b45a;
+  --accent-ink: #dfae52;
+  --accent-wash: #d9a4411f;
+  --accent-line: #d9a44166;
+  --on-accent: #1b1507;
+
+  /* States */
+  --good: #6fb48b;
+  --good-wash: #6fb48b1f;
+  --info: #7ba7d9;
+  --info-wash: #7ba7d91f;
+  --warn: #e0935a;
+  --warn-wash: #e0935a1f;
+  --bad: #e5766c;
+  --bad-wash: #e5766c1f;
+
+  /* The canvas a board lies on, dark in both themes so copper always has the same colours */
+  --bed: #0e0f11;
+  --tile: #15171a;
+
+  /* Schematic ink */
+  --wire: #6fae92;
+  --net: #7ba7d9;
+  --power: #d08a62;
+
+  /* Chart series, in fixed order */
+  --s1: #4a9cf0; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #9887ef;
+
+  /* Type */
+  --sans: 'Geist Variable', 'Geist', system-ui, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', monospace;
+  --t-xs: 0.6875rem;
+  --t-sm: 0.75rem;
+  --t-md: 0.8125rem;
+  --t-lg: 0.9375rem;
+  --t-xl: 1.25rem;
+
+  /* Space, on a 4 pixel grid */
+  --1: 4px; --2: 8px; --3: 12px; --4: 16px; --5: 20px; --6: 24px; --8: 32px; --10: 40px;
+
+  /* Corners: small things, controls, panels and cards */
+  --r-s: 4px;
+  --r: 6px;
+  --r-l: 10px;
+
+  /* Heights */
+  --control: 32px;
+  --control-s: 26px;
+  --topbar: 48px;
+  --panelbar: 40px;
+  --statusbar: 26px;
+
+  --shadow-pop: 0 0 0 1px var(--border), 0 4px 12px #0000004d, 0 16px 40px #00000066;
+  --shadow-dialog: 0 0 0 1px var(--border), 0 24px 80px #000000a6;
+
+  --quick: 110ms ease-out;
+  --smooth: 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #eceef0;
+  --surface: #f9f9fa;
+  --surface-2: #f1f2f4;
+  --elevated: #ffffff;
+  --inset: #ffffff;
+  --hover: #1a1c1f0f;
+  --press: #1a1c1f1a;
+  --border: #d6d9dd;
+  --border-2: #a9aeb6;
+  --text: #1a1c1f;
+  --text-2: #565b63;
+  --text-3: #7b8089;
+  --placeholder: #686d76;
+  --accent: #d9a441;
+  --accent-hover: #cd9730;
+  --accent-ink: #7f5a10;
+  --accent-wash: #d9a44130;
+  --accent-line: #b9862a99;
+  --good: #2b7a4f;
+  --good-wash: #2b7a4f1a;
+  --info: #2c62a0;
+  --info-wash: #2c62a01a;
+  --warn: #9c5215;
+  --warn-wash: #b8641f1f;
+  --bad: #b23a30;
+  --bad-wash: #b23a301a;
+  --wire: #2b7a5a;
+  --net: #2c62a0;
+  --power: #9c5215;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17;
+  --shadow-pop: 0 0 0 1px var(--border), 0 4px 12px #1a1c1f1a, 0 16px 40px #1a1c1f26;
+  --shadow-dialog: 0 0 0 1px var(--border), 0 24px 80px #1a1c1f4d;
+}

@@ -35,7 +35,7 @@ const open = path => win?.webContents.executeJavaScript(`history.pushState(null,
 function show() {
   if (win) { win.show(); win.focus(); return }
   const s = saved()
-  win = new BrowserWindow({ width: s.width ?? 1440, height: s.height ?? 900, x: s.x, y: s.y, minWidth: 380, minHeight: 480, show: false, icon, backgroundColor: '#22211e', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
+  win = new BrowserWindow({ width: s.width ?? 1440, height: s.height ?? 900, x: s.x, y: s.y, minWidth: 380, minHeight: 480, show: false, icon, autoHideMenuBar: true, backgroundColor: '#111214', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
   if (s.maximized) win.maximize()
   win.once('ready-to-show', () => win.show())
   // The window only ever shows the local app. Everything else opens in the person's browser.
@@ -50,10 +50,10 @@ function menu() {
   const view = (label, id, n) => ({ label, accelerator: `CmdOrCtrl+${n}`, click: () => send('fiducial-view', id) })
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
-    { label: 'File', submenu: [{ label: 'Boards', accelerator: 'CmdOrCtrl+Shift+B', click: () => open('/') }, { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => open('/settings') }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'File', submenu: [{ label: 'New project', accelerator: 'CmdOrCtrl+N', click: () => send('fiducial-new') }, { label: 'Open project file', accelerator: 'CmdOrCtrl+O', click: () => send('fiducial-open') }, { type: 'separator' }, { label: 'Projects', accelerator: 'CmdOrCtrl+Shift+P', click: () => open('/') }, { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => open('/settings') }, { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [view('Circuit', 'circuit', 1), view('Board', 'board', 2), view('3D', 'body', 3), view('Code', 'code', 4), view('Test', 'test', 5), view('Order', 'make', 6), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }] },
-    { label: 'Go', submenu: [{ label: 'Parts', click: () => open('/parts') }, { label: 'Research', click: () => open('/research') }, { label: 'Community', click: () => open('/community') }] },
+    { label: 'View', submenu: [view('Schematic', 'circuit', 1), view('PCB', 'board', 2), view('3D', 'body', 3), view('Firmware', 'code', 4), view('Test', 'test', 5), view('Manufacture', 'make', 6), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }] },
+    { label: 'Go', submenu: [{ label: 'Components', click: () => open('/parts') }, { label: 'Research', click: () => open('/research') }, { label: 'Community', click: () => open('/community') }] },
     { role: 'windowMenu' },
   ]))
 }

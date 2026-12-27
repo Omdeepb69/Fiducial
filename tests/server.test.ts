@@ -41,6 +41,16 @@ test('layout, checks, scenes and exports work end to end', async () => {
   assert.equal(c.data.drc.routed, c.data.drc.total); assert.equal(c.data.drc.findings.filter((f: any) => f.severity === 'error').length, 0); assert.ok(sch.data.prims.length > 300 && brd.data.prims.length > 300)
   assert.ok(Object.keys(unzipSync(new Uint8Array(ger.data))).length >= 9); assert.match(step.data.toString('latin1').slice(0, 40), /ISO-10303-21/); assert.equal(stl.data.length, 84 + 50 * stl.data.readUInt32LE(80)); assert.match(kicad.data.toString().slice(0, 20), /kicad_pcb/); assert.match(bom.data.toString(), /ESP32-S3-WROOM-1/)
 })
+test('a project card is told what the design really contains', async () => {
+  const early = (await call('GET', `/projects/${id}/card?quick`)).data; assert.equal(early.checked, false); assert.equal(early.picture.kind, 'board')
+  const sum = async (x: string) => (await call('GET', `/projects/${x}/card`)).data, blank = (await call('POST', '/projects', { name: 'Blank' })).data.project, b = await sum(blank)
+  assert.equal(b.stage, 'empty'); assert.equal(b.parts, 0); assert.equal(b.picture, undefined); assert.equal(b.size, undefined)
+  const p = (await call('GET', `/projects/${id}`)).data.project, d = await sum(id), parts = Object.values(p.components) as { board?: object }[]
+  assert.equal(b.checked, true); assert.equal(d.checked, true); assert.equal(d.rev, p.rev); assert.equal(d.parts, parts.length); assert.equal(d.placed, parts.filter(c => c.board).length); assert.match(d.chip, /ESP32/)
+  assert.equal(d.picture.kind, 'board'); assert.deepEqual(d.size, { w: p.board.outline.w, h: p.board.outline.h }); assert.ok(d.total > 50); assert.equal(d.stage, d.routed < d.total ? 'routing' : d.errors ? 'errors' : 'ready')
+  const other = (await call('GET', `/projects/${id}/summary`)).data; assert.equal(other.name, p.name); assert.equal(other.components.length, parts.length)
+  assert.equal((await call('GET', '/projects/none/card')).status, 404); await call('DELETE', `/projects/${blank}`)
+})
 test('typed commands, the optimizer and part pictures work through the API', async () => {
   const get = async () => (await call('GET', `/projects/${id}`)).data.project, say = (text: string, picked: string[] = []) => call('POST', `/projects/${id}/command`, { text, picked }), p = await get(), u = Object.values(p.components as Record<string, { id: string; ref: string; part: string; board?: { x: number } }>).find(c => c.ref === 'U1')!
   assert.ok((await call('GET', '/commands')).data.length > 10); const r = await say('nudge 1 0', [u.id]); assert.equal(r.status, 200); assert.ok(Math.abs(r.data.project.components[u.id].board.x - u.board!.x - 1) < 0.001); assert.equal(r.data.project.rev, p.rev + 1)
@@ -60,6 +70,18 @@ test('a phone pairs over TLS, keeps to its permissions and can be revoked', asyn
   assert.equal((await phone('POST', '/pair', { proof: proof(code, fp), nonce, device: 'Again' })).status, 401, 'a code works once')
   assert.equal((await phone('GET', '/projects', undefined, t)).data.length, 1); assert.equal((await phone('POST', `/projects/${id}/ops`, { ops: [{ op: 'set_meta', patch: { notes: 'x' } }] }, t)).status, 403); assert.equal((await phone('POST', '/hardware/send', { text: 'x' }, t)).status, 403); assert.equal((await phone('GET', '/devices', undefined, t)).status, 403)
   const d = (await call('GET', '/devices')).data.devices.find((x: any) => x.device === 'Test phone'); await call('DELETE', `/devices/${d.id}`); assert.equal((await phone('GET', '/projects', undefined, t)).status, 401); await call('POST', '/companion', { on: false }); await assert.rejects(phone('GET', '/status'))
+})
+test('no AI service is assumed, and one is only connected after it answers', async () => {
+  const env = [process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN]; delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_AUTH_TOKEN
+  const http = await import('node:http'), fake = http.createServer((q, r) => { if (q.url === '/v1/models' && q.headers.authorization === 'Bearer right') r.end(JSON.stringify({ data: [{ id: 'big' }, { id: 'small' }, { id: 'text-embedding-9' }] })); else if (q.url === '/v1/models') r.writeHead(401).end(); else r.writeHead(404).end() }); await new Promise<void>(k => fake.listen(0, '127.0.0.1', k)); const at = `http://127.0.0.1:${(fake.address() as any).port}`
+  try {
+    await call('PUT', '/ai', { providers: [], routes: {} }); assert.equal((await call('GET', '/ai')).data.current, null)
+    const p = { id: 'n', kind: 'openai', name: 'Mine', baseUrl: at + '/v1' }, bad = await call('POST', '/ai/check', { ...p, key: 'wrong' }); assert.equal(bad.status, 400); assert.match(JSON.stringify(bad.data), /did not accept the key/)
+    assert.deepEqual((await call('POST', '/ai/check', { ...p, key: 'right' })).data, ['big', 'small']); assert.equal((await call('GET', '/ai')).data.providers.length, 0, 'a check saves nothing')
+    assert.deepEqual((await call('POST', '/ai/check', { ...p, baseUrl: at + '/other' })).data, []); assert.equal((await call('POST', '/ai/check', { ...p, baseUrl: 'http://example.com/v1', key: 'k' })).status, 400)
+    await call('PUT', '/ai', { providers: [{ ...p, key: 'right' }], routes: { default: { provider: 'n', model: '', effort: 'medium' } } }); assert.equal((await call('GET', '/ai')).data.current, null, 'a service without a chosen model is not ready')
+    await call('PUT', '/ai', { routes: { default: { provider: 'n', model: 'small', effort: 'medium' } } }); const c = (await call('GET', '/ai')).data.current; assert.equal(c.name, 'Mine'); assert.equal(c.model, 'small'); assert.deepEqual((await call('GET', '/ai/models/n')).data, ['big', 'small'])
+  } finally { fake.close(); await call('PUT', '/ai', { providers: [], routes: {} }); if (env[0]) process.env.ANTHROPIC_API_KEY = env[0]; if (env[1]) process.env.ANTHROPIC_AUTH_TOKEN = env[1] }
 })
 test('stored provider keys never come back', async () => { const key = 'sk-test-' + randomBytes(12).toString('hex'); await call('PUT', '/ai', { providers: [{ id: 'a', kind: 'openai', name: 'X', baseUrl: 'https://api.example.com/v1', key }] }); const r = await call('GET', '/ai'); assert.ok(!JSON.stringify(r.data).includes(key)); assert.equal(r.data.providers[0].hasKey, true); assert.equal((await call('PUT', '/ai', { providers: [{ id: 'b', kind: 'openai', name: 'Y', baseUrl: 'http://api.example.com/v1', key }] })).status, 400); await call('PUT', '/ai', { providers: [{ id: 'a', kind: 'openai', name: 'X', baseUrl: 'https://other.example.com/v1' }] }); assert.equal((await call('GET', '/ai')).data.providers[0].hasKey, false, 'a key must not follow a provider to a new address') })
 

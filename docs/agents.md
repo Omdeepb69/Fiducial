@@ -4,10 +4,15 @@
 
 Open a project and type into the command line under the drawing. A command such as `rotate R4 90` runs at once and needs no model. A sentence goes to an agent: the specialist for the view you are in, or another one or a workflow that you pick beside the line. The agent reads the project with the same tools you have, edits a copy, runs the checks, and sends a proposal. You see each step, the reasons, and the checks before and after. Approve it, reject it, or look at it on the drawing first.
 
-Under Settings you choose the model for each agent, set a daily limit in dollars or tokens and a limit on steps per run, and see what was spent. The limit starts at $5 a day and 30 steps. Keys are encrypted on disk and never sent back to the browser.
+Nothing is chosen for you. Under Settings, AI, connect a service: Fiducial asks it for its list of models, which also tests the address and the key, and saves it only if that worked. Then choose the model that all agents use. One agent can have a different one. Keys are encrypted on disk and never sent back to the browser.
 
-- **Claude** is the default (`claude-opus-5-6`). Sign in with `ant auth login`, or paste an API key. Anthropic keeps requests to this model for 30 days, and it is not available to accounts with zero data retention: choose `claude-opus-5-5` there. If the model declines a request, Anthropic's API may answer with another Claude model instead.
-- **OpenAI-compatible servers** work with a base address and, if needed, a key. This covers Ollama, LM Studio, vLLM and most hosted providers. The model has to support tool calls.
+- **On this computer:** Ollama and LM Studio need no key, and designs stay on the machine.
+- **Online, with your own key:** OpenAI, Google Gemini, Claude and OpenRouter.
+- **Another service:** any server that speaks the OpenAI chat format, such as vLLM. Give its address and, if needed, a key.
+
+The model has to support tool calls. You can limit dollars per day, tokens per day and steps per run. The limits start at $5 and 30 steps. Fiducial knows the prices of Claude models only, and counts local models as free. For any other model the dollar limit cannot stop an agent, so set a token limit.
+
+Notes for Claude: leave the key empty to use a sign-in made with `ant auth login`. If `ANTHROPIC_API_KEY` is set, Claude works without being connected, with `claude-opus-5-6` until you choose another model. Anthropic keeps requests to that model for 30 days, and it is not available to accounts with zero data retention: choose `claude-opus-5-5` there. If a model declines a request, Anthropic's API may answer with another Claude model instead.
 
 What an agent reads, it may send to the provider you chose: the project, comments, build output and research. Use a local model for a design that must not leave your computer.
 
