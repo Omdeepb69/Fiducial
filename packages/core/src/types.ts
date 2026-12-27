@@ -156,6 +156,8 @@ export interface Track { id: string; net: string; layer: Layer; w: number; pts: 
 export interface Via { id: string; net: string; x: number; y: number; dia: number; drill: number }
 export interface Zone { id: string; net: string; layer: Layer; outline: Pt[]; clearance: number; minWidth: number; priority: number }
 
+export type MaskColor = 'green' | 'black' | 'blue' | 'red' | 'white' | 'yellow' | 'purple'
+
 export interface DesignRules {
   clearance: number; trackMin: number; viaDiaMin: number; drillMin: number
   annularMin: number; edgeClearance: number; holeToHole: number; maskExpansion: number
@@ -170,6 +172,8 @@ export interface Board {
   vias: Via[]
   zones: Zone[]
   holes: { id: string; x: number; y: number; d: number }[]
+  /** Solder mask colour. Green when it is not set. */
+  mask?: MaskColor
   diffPairs: { name: string; p: string; n: string; maxSkew: number }[]
 }
 

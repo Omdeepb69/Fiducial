@@ -71,7 +71,12 @@ object Core {
     fun go(s: Screen) { if (stack.lastOrNull() != s) stack.add(s) }
     fun top(s: Screen) { stack.clear(); stack.add(s) }
     fun back(): Boolean { if (stack.size < 2) return false; stack.removeAt(stack.size - 1); return true }
-    fun watch(project: String?) { watching = project; socket?.send(JSONObject().put("project", project).toString()) }
+    /** The revisions to go back or forward to, for the project that is open. */
+    val undo = mutableStateListOf<Int>(); val redo = mutableStateListOf<Int>(); private var last: String? = null
+    /** Runs something that changes a board, and remembers how to take it back. */
+    fun edit(rev: Int, said: String = "", done: (Boolean) -> Unit = {}, f: suspend (Api) -> Unit) { var ok = false; act({ done(ok) }) { a -> f(a); ok = true; undo.add(rev); redo.clear(); tick++; if (said.isNotEmpty()) notice = said } }
+    fun turnBack(id: String, rev: Int, forward: Boolean = false) = act { a -> val from = if (forward) redo else undo; val to = from.lastOrNull() ?: return@act; a.post("/projects/$id/revert", JSONObject().put("rev", to)); from.removeAt(from.size - 1); (if (forward) undo else redo).add(rev); tick++ }
+    fun watch(project: String?) { if (project != null && project != last) { undo.clear(); redo.clear(); last = project }; watching = project; socket?.send(JSONObject().put("project", project).toString()) }
     /** Runs an action and says what went wrong, if anything did. */
     fun act(done: () -> Unit = {}, f: suspend (Api) -> Unit) = scope.launch { val a = api ?: return@launch; try { f(a) } catch (e: ApiError) { fail(e) } finally { done() } }
     fun fail(e: ApiError) { if (e.status == 401 && !here) forget("This phone was removed on the computer. Pair it again to continue. Boards on this phone are not affected.") else notice = e.message }

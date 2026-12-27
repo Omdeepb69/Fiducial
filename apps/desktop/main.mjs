@@ -35,7 +35,7 @@ const open = path => win?.webContents.executeJavaScript(`history.pushState(null,
 function show() {
   if (win) { win.show(); win.focus(); return }
   const s = saved()
-  win = new BrowserWindow({ width: s.width ?? 1440, height: s.height ?? 900, x: s.x, y: s.y, minWidth: 380, minHeight: 480, show: false, icon, backgroundColor: '#f1f4f2', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
+  win = new BrowserWindow({ width: s.width ?? 1440, height: s.height ?? 900, x: s.x, y: s.y, minWidth: 380, minHeight: 480, show: false, icon, backgroundColor: '#22211e', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
   if (s.maximized) win.maximize()
   win.once('ready-to-show', () => win.show())
   // The window only ever shows the local app. Everything else opens in the person's browser.
@@ -52,7 +52,7 @@ function menu() {
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: 'File', submenu: [{ label: 'Boards', accelerator: 'CmdOrCtrl+Shift+B', click: () => open('/') }, { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => open('/settings') }, { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [view('Circuit', 'circuit', 1), view('Board', 'board', 2), view('3D', 'body', 3), view('Code', 'code', 4), view('Simulate', 'simulate', 5), view('Bench', 'bench', 6), view('Make', 'make', 7), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }] },
+    { label: 'View', submenu: [view('Circuit', 'circuit', 1), view('Board', 'board', 2), view('3D', 'body', 3), view('Code', 'code', 4), view('Test', 'test', 5), view('Order', 'make', 6), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' }, { role: 'toggleDevTools' }] },
     { label: 'Go', submenu: [{ label: 'Parts', click: () => open('/parts') }, { label: 'Research', click: () => open('/research') }, { label: 'Community', click: () => open('/community') }] },
     { role: 'windowMenu' },
   ]))

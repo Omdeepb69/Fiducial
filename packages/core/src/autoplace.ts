@@ -3,7 +3,7 @@ import type { Op } from './ops.ts'
 import { bodyBox, rng, toBoard, type Placement } from './geometry.ts'
 import { isGround, isRail } from './erc.ts'
 
-export interface PlaceOptions { seed?: number; moves?: number; keepOutline?: boolean }
+export interface PlaceOptions { seed?: number; moves?: number; keepOutline?: boolean; /** Fit the parts on a board of this size. */ size?: { w: number; h: number } }
 interface Item { c: Component; b: Placement; box: ReturnType<typeof bodyBox>; fixed: boolean; pad: number; pins: Map<string, { x: number; y: number }[]>; anchor?: { item: number; net: string; k: number } }
 
 const isEdge = (p: Project, c: Component) => /^(Connector_USB|Connector_JST|TerminalBlock)/.test(c.footprint) || (p.parts[c.part].prefix === 'J' && /Horizontal/.test(c.footprint))
@@ -33,7 +33,7 @@ export function autoplace(p: Project, opt: PlaceOptions = {}): Op[] {
   if (!opt.keepOutline) {
     const h = Math.max(28, Math.sqrt(area * 1.95 / 1.35)), along = edge.reduce((s, i) => s + i.box.x2 - i.box.x1 + 3, 6)
     const w = Math.max(32, area * 1.95 / h, along * 0.62)
-    o = { x: 0, y: 0, w: Math.ceil(w), h: Math.ceil(h), r: 2 }
+    o = opt.size ? { x: 0, y: 0, w: opt.size.w, h: opt.size.h, r: 2 } : { x: 0, y: 0, w: Math.ceil(w), h: Math.ceil(h), r: 2 }
   }
   const holes = [[3.5, 3.5], [o.w - 3.5, 3.5], [o.w - 3.5, o.h - 3.5], [3.5, o.h - 3.5]].map(([x, y], i) => ({ id: `h${i + 1}`, x: o.x + x, y: o.y + y, d: 3.2 }))
   const board = opt.keepOutline ? p.board.holes : holes

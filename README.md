@@ -11,6 +11,12 @@ A fiducial is the copper dot every machine on an assembly line aligns to. Here t
 | Android app | works by itself: circuits, layout, checks, simulation, 3D and factory files on the phone, with sync to a computer | see [docs/android.md](docs/android.md) |
 | MCP server | 46 tools that let an AI client work on the same projects | see [docs/agents.md](docs/agents.md) |
 
+![The studio on the computer: finished layouts side by side in one factory panel, the smallest one marked](docs/images/studio.png)
+
+| Circuit | Board | Comparing layouts |
+|---|---|---|
+| ![The circuit on the phone](docs/images/phone-circuit.png) | ![The board on the phone](docs/images/phone-board.png) | ![Finished layouts side by side in one panel](docs/images/phone-compare.png) |
+
 ## Download
 
 The [latest release](https://github.com/Omdeepb69/fiducial/releases/latest) has a `.deb` for Ubuntu and Debian, a zip for Windows and an APK for Android.
@@ -40,6 +46,8 @@ Firmware builds need `arduino-cli` or PlatformIO with the board package for your
 
 - **Circuit.** 21,806 parts and their footprints from the KiCad libraries. Electrical rules, supply loads, pin conflicts.
 - **Board.** Placement, routing, copper pours, design rules, trace impedance and current, drop along a supply net. Gerber, drill, assembly and KiCad files.
+- **Optimizer.** Makes complete layouts, routed and checked, and lays them side by side in one factory panel with what was measured: size, copper, vias and the hottest spot. You break off the one you want.
+- **Command line.** `move U3 10 5`, `R4 = 4k7`, `align left R1 R2 R3`, `connect U1.4 R2.1 as SDA`. What is not a command goes to an agent. The same line is on the phone.
 - **Simulation.** ngspice: resting point, transient, AC, sweeps and Monte Carlo. Parts without a model are left out and named.
 - **Firmware.** Code generated from the wiring, an editor, builds, flashing. ATmega328P programs also run on a virtual bench against simulated sensors.
 - **Bench.** Serial console with live plots. Logic captures decoded as I2C, SPI, UART or CAN and matched to the parts on the board.
@@ -64,6 +72,7 @@ npm run dev          # server, restarts on change
 npm run web          # web app with hot reload
 npm run check        # types
 npm test             # a few minutes on a small machine
+node tests/studio.mjs   # the studio in Chrome, used the way a person does
 node packages/phone/build.mjs && node tests/phone.mjs   # the phone's engine in Chrome, compared with the desktop
 node tests/android.mjs   # the phone app's screens against a real server, without a phone
 ```

@@ -25,6 +25,8 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: node packages/phone/build.mjs
+      - name: Studio in Chrome
+        run: node --no-warnings tests/studio.mjs
       - name: Phone engine in Chrome
         run: node --no-warnings tests/phone.mjs
 

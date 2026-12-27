@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
-import type { Finding, PartDef, Project } from '../../../packages/core/src/types.ts'
+import type { Finding, Footprint, PartDef, Project } from '../../../packages/core/src/types.ts'
 import { applyOps, type Op } from '../../../packages/core/src/ops.ts'
+import type { Goal } from '../../../packages/core/src/command.ts'
 import type { Airwire } from '../../../packages/core/src/connectivity.ts'
 import type { Filled } from '../../../packages/core/src/pour.ts'
 import type { RailLoad } from '../../../packages/core/src/erc.ts'
@@ -10,17 +11,23 @@ import type { ProjectCard, Proposal, Role } from '../../../packages/server/src/s
 export type { ProjectCard, Role }
 export type ProposalCard = Omit<Proposal, 'ops'> & { count: number; projectName?: string }
 export interface Checks { rev: number; erc: Finding[]; power: RailLoad[]; firmware: { drift: Drift[]; findings: Finding[] }; pins?: McuPins; drc?: { findings: Finding[]; airwires: Airwire[]; routed: number; total: number; fills: Filled[]; ms: number } }
-export interface Selection { comp?: string; net?: string }
-export type View = 'circuit' | 'board' | 'body' | 'code' | 'simulate' | 'bench' | 'make'
+/** `comp` is the part that details are shown for. `all` lists every chosen part when there is more than one. `copper` is one track or via. */
+export interface Selection { comp?: string; net?: string; all?: string[]; copper?: string }
+export const picked = (s: Selection): string[] => s.all ?? (s.comp ? [s.comp] : [])
+export const pick = (ids: string[]): Selection => ids.length > 1 ? { comp: ids[ids.length - 1], all: ids } : ids.length ? { comp: ids[0] } : {}
+export type View = 'circuit' | 'board' | 'body' | 'code' | 'test' | 'make'
+export type SideTab = 'inspect' | 'list' | 'agent' | 'review' | 'people'
+export interface Placing { part: PartDef; fp?: Footprint }
 export interface AgentLog { agent: string; text: string; steps: { name: string; input: unknown; ok?: boolean; preview?: string }[]; state: 'running' | 'done' | 'failed'; proposal?: string }
 export interface Run { id: string; log: AgentLog[]; usd: number | null; tokens: number; done: boolean }
 interface State {
   user?: { id: string; name: string; handle: string }; hosted: boolean; scopes: string[]; ready: boolean; signedOut: boolean; online: boolean
   project?: Project; role?: Role; checks?: Checks; checking: boolean; proposals: ProposalCard[]; preview?: { id: string; project: Project }
-  sel: Selection; hover?: string; op?: Record<string, number>; focus?: { x: number; y: number; n: number }; undo: number[]; redo: number[]
+  sel: Selection; hover?: string; op?: Record<string, number>; focus?: { x: number; y: number; n: number; view: View }; undo: number[]; redo: number[]
   who: { name: string; device: string }[]; job?: { title: string; done: number; total: number }; run?: Run; toast?: { text: string; bad: boolean; n: number }; buildLog: string; serial: { t: number; text: string; dir: string }[]; serialState: { open: boolean; path?: string; baud?: number }; tick: number
+  view: View; second?: View; side?: SideTab; placing?: Placing; goal?: Goal; replay?: number; unit: 'mm' | 'mil'; grid: number; about?: number; trail: boolean; agent: string
 }
-let state: State = { hosted: false, scopes: [], ready: false, signedOut: false, online: true, checking: false, proposals: [], sel: {}, undo: [], redo: [], who: [], buildLog: '', serial: [], serialState: { open: false }, tick: 0 }
+let state: State = { hosted: false, scopes: [], ready: false, signedOut: false, online: true, checking: false, proposals: [], sel: {}, undo: [], redo: [], who: [], buildLog: '', serial: [], serialState: { open: false }, tick: 0, view: 'circuit', unit: localStorage.unit === 'mil' ? 'mil' : 'mm', grid: Number(localStorage.grid) || 0.1, trail: false, agent: 'auto' }
 const subs = new Set<() => void>()
 export const set = (p: Partial<State>) => { state = { ...state, ...p }; for (const f of subs) f() }
 export const get = () => state
@@ -31,7 +38,7 @@ export const toast = (text: string, bad = false) => { const n = Date.now(); noti
 
 export class ApiError extends Error { status: number; constructor(s: number, m: string) { super(m); this.status = s } }
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  let r: Response; try { r = await fetch('/api' + path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }) } catch { throw new ApiError(0, 'The Fiducial server is not answering. Check that it is running.') }
+  let r: Response; try { r = await fetch('/api' + path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body, (_, v) => v === undefined ? null : v) }) } catch { throw new ApiError(0, 'The Fiducial server is not answering. Check that it is running.') }
   const d = await r.json().catch(() => ({})) as { error?: string }; if (r.status === 401 && path !== '/session' && path !== '/login') set({ signedOut: true }); if (!r.ok) throw new ApiError(r.status, d.error ?? `The server answered ${r.status}`); return d as T
 }
 /** Runs an action and shows what went wrong, if anything did. */
@@ -63,11 +70,11 @@ function agent(d: any) {
 }
 const watch = (id?: string) => { if (ws?.readyState === 1) ws.send(JSON.stringify({ project: id })) }
 
-export async function openProject(id: string) { set({ project: undefined, checks: undefined, proposals: [], sel: {}, preview: undefined, op: undefined, undo: [], redo: [], run: undefined, buildLog: '' }); const r = await api<{ project: Project; role: Role }>(`/projects/${id}`); set({ project: r.project, role: r.role }); watch(id); void check(); void loadProposals() }
+export async function openProject(id: string) { set({ project: undefined, checks: undefined, proposals: [], sel: {}, preview: undefined, op: undefined, undo: [], redo: [], run: undefined, buildLog: '', placing: undefined, goal: undefined, replay: undefined, trail: false }); const r = await api<{ project: Project; role: Role }>(`/projects/${id}`); set({ project: r.project, role: r.role }); watch(id); void check(); void loadProposals() }
 export function closeProject() { set({ project: undefined, who: [] }); watch(undefined) }
 export async function refresh() { const id = state.project?.id; if (!id) return; const r = await attempt(() => api<{ project: Project; role: Role }>(`/projects/${id}`)); if (r && state.project?.id === id) { adopt(r.project); set({ role: r.role }) } }
 export const loadProposals = async () => { const id = state.project?.id; if (!id) return; const p = await api<ProposalCard[]>(`/projects/${id}/proposals`).catch(() => undefined); if (p && state.project?.id === id) set({ proposals: p }) }
-export function adopt(p: Project) { const sel = state.sel.comp && !p.components[state.sel.comp] ? {} : state.sel.net && !p.nets[state.sel.net] ? {} : state.sel; set({ project: p, sel }); void check() }
+export function adopt(p: Project) { const left = picked(state.sel).filter(id => p.components[id]), sel = left.length !== picked(state.sel).length ? pick(left) : state.sel.net && !p.nets[state.sel.net] ? {} : state.sel; set({ project: p, sel }); void check() }
 let timer: ReturnType<typeof setTimeout> | undefined
 function check() { clearTimeout(timer); set({ checking: true }); timer = setTimeout(async () => { const id = state.project?.id; if (!id) return; const c = await api<Checks>(`/projects/${id}/checks`).catch(() => undefined); if (state.project?.id !== id) return; if (c && c.rev < state.project.rev) return check(); set({ checks: c ?? state.checks, checking: false }) }, 180) }
 
@@ -86,5 +93,12 @@ export async function redo() { const r = [...state.redo], to = r.pop(); if (to =
 /** For server actions that return a new revision of the project. */
 export async function act(path: string, body: unknown = {}) { await queue; const p = state.project!, r = await attempt(() => api<{ project?: Project; failed?: unknown[] }>(`/projects/${p.id}${path}`, 'POST', body)); if (r?.project) { set({ undo: [...state.undo, p.rev], redo: [] }); adopt(r.project) } return r }
 export const select = (sel: Selection) => set({ sel })
-export const goTo = (at: { x: number; y: number }) => set({ focus: { ...at, n: Date.now() } })
+export const goTo = (at: { x: number; y: number }, view: View = 'board') => { show(view); set({ focus: { x: at.x, y: at.y, n: Date.now(), view } }) }
+/** Brings a view to the front unless it is already on screen. */
+export const show = (view: View) => { if (state.view !== view && state.second !== view) set({ view }) }
+export const canEdit = (s: State) => !s.preview && (s.role === 'owner' || s.role === 'editor')
+/** Coordinates in the unit the person reads them in. */
+export const len = (mm: number, digits = 2) => state.unit === 'mil' ? `${(mm / 0.0254).toFixed(0)}` : mm.toFixed(digits)
+export async function layOut(body: object) { const r = await act('/layout', body); if (r?.project) { show('board'); set({ replay: Date.now() }) } return r }
+export async function startPlacing(part: string) { const p = state.project!, r = await attempt(() => api<{ part: PartDef; footprint?: Footprint }>(`/projects/${p.id}/part`, 'POST', { part })); if (r) { show('circuit'); set({ placing: { part: r.part, fp: r.footprint }, sel: {} }) } }
 export const partOf = (p: Project, id: string): PartDef => p.parts[p.components[id].part]

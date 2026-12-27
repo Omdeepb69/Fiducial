@@ -10,6 +10,15 @@ The app works by itself. Describe a board and it draws the circuit, places and r
 | internet | 3D models the first time a part is used, research, AI agents (with your own key), reading a marking from a photo (with your own key) |
 | a computer | compiling, flashing, the serial monitor, the virtual bench |
 
+## Finding your way
+
+A project has the same six stations as on the computer, at the bottom of the screen: Circuit, Board, 3D, Code, Test and Order. A mark on a station shows whether its checks pass.
+
+- Tap a part to see its value and pins. On the board you can then drag it, turn it, move it to the other side, lock it or take it off.
+- The line above the stations takes the same commands as on the computer, for example `rotate R4 90`. Anything else is a question for an agent.
+- The pink panel button on the board makes several complete layouts and lets you choose one.
+- Undo and redo are at the top. Order holds the open findings, the files, and renaming or deleting the board.
+
 ## How it runs on the phone
 
 The phone runs the same engine as the computer, not a second version of it. `packages/phone` bundles the code from `packages/core` and `packages/server`, and `Engine.kt` runs it in a web view that is never shown. That page can load only files from the app. Kotlin gives it a SQLite database, encryption with a key from Android's key store, and network requests. `node tests/phone.mjs` runs the bundle in Chrome and compares its results with the desktop engine.

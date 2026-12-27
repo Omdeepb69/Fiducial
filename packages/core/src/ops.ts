@@ -100,6 +100,9 @@ function detach(p: Project, pins: PinRef[]) {
   for (const n of Object.values(p.nets)) n.pins = n.pins.filter(q => !s.has(q.join('\u0000')))
 }
 
+/** An empty value in a patch clears the field. It arrives as null, because JSON has no undefined. */
+function merge(to: object, patch: object) { for (const [k, v] of Object.entries(patch)) if (v === null || v === undefined) delete (to as Record<string, unknown>)[k]; else (to as Record<string, unknown>)[k] = v }
+
 function applyOne(p: Project, o: Op) {
   switch (o.op) {
     case 'add_component': {
@@ -124,7 +127,7 @@ function applyOne(p: Project, o: Op) {
       if (o.footprint) p.footprints[o.footprint.id] = o.footprint
       if (o.patch.ref && Object.values(p.components).some(d => d.id !== c.id && d.ref === o.patch.ref)) throw new OpError(`reference ${o.patch.ref} is already in use`)
       if (o.patch.part && !p.parts[o.patch.part]) throw new OpError(`part "${o.patch.part}" is not in the project library`)
-      Object.assign(c, o.patch)
+      merge(c, o.patch)
       return
     }
     case 'connect': {
@@ -155,7 +158,7 @@ function applyOne(p: Project, o: Op) {
         const other = Object.values(p.nets).find(m => m.id !== n.id && m.name === o.patch.name)
         if (other) { other.pins.push(...n.pins); for (const t of [...p.board.tracks, ...p.board.vias, ...p.board.zones]) if (t.net === n.id) t.net = other.id; delete p.nets[n.id]; return }
       }
-      Object.assign(n, o.patch); return
+      merge(n, o.patch); return
     }
     case 'set_meta': Object.assign(p, o.patch); return
     case 'set_requirements': p.requirements = o.requirements; return

@@ -1,4 +1,4 @@
-import type { Footprint, PartDef, Project, Pt } from './types.ts'
+import type { Footprint, MaskColor, PartDef, Project, Pt } from './types.ts'
 import { place, placedBox, schematicScene, symbolBox, vec } from './schematic.ts'
 import { outlinePolygon, padOutline, placedPads, rot, toBoard } from './geometry.ts'
 import { refPositions, roundPoly, keyhole } from './fab.ts'
@@ -7,7 +7,9 @@ import { runErc, isGround } from './erc.ts'
 
 /** Flat drawing primitives for clients that do not run the TypeScript core, such as the Android app. Coordinates are millimetres, y down. */
 export interface Prim { k: 'line' | 'poly' | 'circle' | 'text'; role: string; pts?: number[]; w?: number; fill?: boolean; x?: number; y?: number; r?: number; s?: string; size?: number; align?: 'left' | 'center' | 'right'; id?: string; net?: string }
-export interface Scene { box: { x1: number; y1: number; x2: number; y2: number }; prims: Prim[]; hits: { id: string; ref: string; x1: number; y1: number; x2: number; y2: number }[] }
+/** What a factory's mask colours look like: bare mask, mask over copper, printed text. */
+export const MASKS: Record<MaskColor, [mask: string, copper: string, ink: string]> = { green: ['#12493a', '#1c6350', '#f1f3ee'], black: ['#1b1c1f', '#2b2d31', '#f1f3ee'], blue: ['#123a73', '#1b5196', '#f1f3ee'], red: ['#8c1c20', '#ad2a2c', '#f7efe9'], white: ['#e9ebe8', '#d5d9d6', '#1e2022'], yellow: ['#c99a14', '#dcae2c', '#1e2022'], purple: ['#3f2160', '#573083', '#f1f3ee'] }
+export interface Scene { mask?: MaskColor; box: { x1: number; y1: number; x2: number; y2: number }; prims: Prim[]; hits: { id: string; ref: string; x1: number; y1: number; x2: number; y2: number }[] }
 
 const n2 = (v: number) => Math.round(v * 100) / 100
 const flat = (a: Pt[]) => a.flatMap(q => [n2(q.x), n2(q.y)])
@@ -71,10 +73,20 @@ export function boardPrims(p: Project, fills: Filled[] = fillZones(p)): Scene {
   for (const v of p.board.vias) prims.push({ k: 'circle', role: 'via', x: n2(v.x), y: n2(v.y), r: v.dia / 2, fill: true, net: v.net }, { k: 'circle', role: 'drill', x: n2(v.x), y: n2(v.y), r: v.drill / 2, fill: true })
   for (const h of p.board.holes) prims.push({ k: 'circle', role: 'hole', x: h.x, y: h.y, r: h.d / 2, fill: true })
   for (const side of ['F', 'B'] as const) { const at = refPositions(p, side); for (const c of Object.values(p.components)) { const f = p.footprints[c.footprint]; if (!f || c.board?.side !== side) continue; prims.push(...footLines(f, q => toBoard(c.board!, q), 'silk:' + side, c.id)); const r = at.get(c.id); if (r) prims.push({ k: 'text', role: 'silk:' + side, x: n2(r.x), y: n2(r.y), s: c.ref, size: r.size, align: 'center', id: c.id }); const b = f.courtyard, k = [{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }].map(q => toBoard(c.board!, q)); hits.push({ id: c.id, ref: c.ref, x1: n2(Math.min(...k.map(q => q.x))), y1: n2(Math.min(...k.map(q => q.y))), x2: n2(Math.max(...k.map(q => q.x))), y2: n2(Math.max(...k.map(q => q.y))) }) } }
-  return { box: bounds(prims, 2), prims, hits }
+  return { box: bounds(prims, 2), prims, hits, mask: p.board.mask ?? 'green' }
 }
 export function footLines(f: Footprint, T: (q: Pt) => Pt, role: string, id?: string): Prim[] { return f.silk.map(l => l.k === 'line' ? { k: 'line' as const, role, pts: flat([T({ x: l.x1, y: l.y1 }), T({ x: l.x2, y: l.y2 })]), w: l.w, id } : l.k === 'poly' ? { k: 'poly' as const, role, pts: flat(l.pts.map(T)), fill: true, w: l.w, id } : { k: 'circle' as const, role, ...(() => { const c = T(l); return { x: n2(c.x), y: n2(c.y) } })(), r: l.r, w: l.w, id }) }
 export function footprintPrims(f: Footprint): Prim[] { return [...f.pads.map(q => { const o = padOutline(q); return { k: 'poly' as const, role: 'pad:' + (q.side === '*' ? 'thru' : 'F'), fill: true, pts: flat(roundPoly(o.pts, o.r).map(t => { const r = rot(t, q.rot); return { x: r.x + q.x, y: r.y + q.y } })) } }), ...footLines(f, q => q, 'silk:F')] }
+
+/** A part seen from above, the way it lies in its feeder tape: leads first, then the body with its pin 1 dot. */
+export function partPrims(f: Footprint): Prim[] {
+  const leads = footprintPrims(f).filter(q => q.role.startsWith('pad:')).map(q => ({ ...q, role: 'lead' })), P = f.fab.flatMap(l => l.k === 'line' ? [{ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }] : l.k === 'poly' ? l.pts : [{ x: l.x - l.r, y: l.y - l.r }, { x: l.x + l.r, y: l.y + l.r }]), c = f.courtyard
+  const b = P.length ? { x1: Math.min(...P.map(q => q.x)), y1: Math.min(...P.map(q => q.y)), x2: Math.max(...P.map(q => q.x)), y2: Math.max(...P.map(q => q.y)) } : { x1: c.x1 + 0.3, y1: c.y1 + 0.3, x2: c.x2 - 0.3, y2: c.y2 - 0.3 }, small = f.pads.length <= 2 && b.x2 - b.x1 < 4
+  const body: Prim = { k: 'poly', role: small ? 'chipbody' : 'package', fill: true, pts: flat([{ x: b.x1, y: b.y1 }, { x: b.x2, y: b.y1 }, { x: b.x2, y: b.y2 }, { x: b.x1, y: b.y2 }]) }, dot = Math.min(b.x2 - b.x1, b.y2 - b.y1) * 0.07
+  // End caps of chip parts wrap over the body, so they are drawn on top of it.
+  return small ? [body, ...leads.map(q => ({ ...q, pts: q.pts!.map((v, i) => i % 2 ? Math.min(b.y2, Math.max(b.y1, v)) : Math.min(b.x2, Math.max(b.x1, v))) }))] : [...leads, body, { k: 'circle', role: 'pin1', x: n2(b.x1 + dot * 2.4), y: n2(b.y1 + dot * 2.4), r: n2(dot), fill: true }]
+}
+export function partScene(f: Footprint): Scene { const prims = partPrims(f); return { box: bounds(prims, 0.3), prims, hits: [] } }
 
 export function bounds(prims: Prim[], m: number) { let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity; const add = (x: number, y: number) => { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y) }; for (const q of prims) { if (q.pts) for (let i = 0; i < q.pts.length; i += 2) add(q.pts[i], q.pts[i + 1]); else if (q.x !== undefined) { const w = q.s ? q.s.length * (q.size ?? 1) * 0.6 : q.r ?? 0; add(q.x - w, q.y! - (q.size ?? q.r ?? 0)); add(q.x + w, q.y! + (q.size ?? q.r ?? 0)) } } return x1 === Infinity ? { x1: 0, y1: 0, x2: 100, y2: 70 } : { x1: n2(x1 - m), y1: n2(y1 - m), x2: n2(x2 + m), y2: n2(y2 + m) } }
 void isGround

@@ -4,11 +4,13 @@ import { newProject, nextRef, uid, type Op, applyOps, OpError } from '../../core
 import { compose, interpretBrief } from '../../core/src/compose.ts'
 import { runErc, powerTree } from '../../core/src/erc.ts'
 import { bom, bomCsv, pickAndPlace, slug } from '../../core/src/fab.ts'
-import { boardPrims, bounds, footprintPrims, schematicPrims, symbolPrims } from '../../core/src/scene.ts'
+import { boardPrims, bounds, footprintPrims, partScene, schematicPrims, symbolPrims } from '../../core/src/scene.ts'
 import { bodies } from '../../core/src/bodies.ts'
 import { firmwareDrift, generateFirmware, mcuPins, syncPins } from '../../core/src/firmware.ts'
 import { toKicadPcb } from '../../core/src/kicadout.ts'
 import { decodeCan, decodeI2c, decodeSpi, decodeUart, parseLogicCsv, parseVcd, type Capture } from '../../core/src/decode.ts'
+import { layoutSchematic } from '../../core/src/schematic.ts'
+import { COMMANDS, readCommand, score, type Goal } from '../../core/src/command.ts'
 import { HttpError, type Scope, type Session } from './store.ts'
 import type { Ai, AiEvent } from './ai.ts'
 import { checks, Draft, propose, replaceOps, type Services } from './tools.ts'
@@ -32,7 +34,12 @@ export function createApi(svc: Services, ai: Ai, send: Send) {
   on('GET', '/projects', 'read', r => store.list(r.s.user.id))
   on('POST', '/projects', 'edit', r => { const b = r.body as { name?: string; brief?: string; example?: boolean }; if (b.brief) { const i = interpretBrief(b.brief, b.name), c = compose(i.spec, lib), p = { ...c.project, name: b.name || i.spec.name, description: b.brief, requirements: i.requirements }; return { project: store.create(p, r.s.user.id, 'Composed from a brief').id, decisions: c.decisions, unsupported: i.unsupported } } return { project: store.create(newProject((b.name ?? '').trim() || 'Untitled board'), r.s.user.id).id, decisions: [], unsupported: [] } })
   on('POST', '/projects/import', 'edit', r => { const p = r.body.project as unknown as Project; if (!p || typeof p !== 'object' || !p.components || !p.nets || !p.board) throw new HttpError(400, 'That file is not a Fiducial project'); return { project: store.create(received(p, uid('p')), r.s.user.id, 'Imported from a file').id } })
-  on('POST', '/brief', 'read', r => interpretBrief(String(r.body.text ?? '')))
+  /** What was understood, and the parts that would be used for it, before anything is made. */
+  on('POST', '/brief', 'read', r => {
+    const i = interpretBrief(String(r.body.text ?? '')), seen = new Set<string>(), p = compose(i.spec, lib).project
+    const parts = Object.values(p.components).filter(c => !['R', 'C', 'L'].includes(p.parts[c.part].prefix) && !seen.has(c.part + c.block) && seen.add(c.part + c.block)).map(c => { const f = p.footprints[c.footprint]; return { part: c.part, name: c.value, block: c.block ?? '', scene: f && partScene(f) } })
+    return { ...i, parts, total: Object.keys(p.components).length }
+  })
   on('GET', '/community', 'read', r => store.community(r.s.user.id, r.q.get('q') ?? ''))
   on('GET', '/projects/:id', 'read', r => { const role = store.require(r.m[1], r.s.user.id, 'read'), p = store.get(r.m[1]); return { project: pub(p), role, card: store.list(r.s.user.id).find(c => c.id === p.id) ?? store.community(r.s.user.id).find(c => c.id === p.id) } })
   on('DELETE', '/projects/:id', 'edit', r => { P(r, 'own'); store.remove(r.m[1]); return {} })
@@ -70,6 +77,11 @@ export function createApi(svc: Services, ai: Ai, send: Send) {
   on('GET', '/projects/:id/component/:cid', 'read', r => { const p = P(r, 'read'), c = p.components[r.m[2]]; if (!c) throw new HttpError(404, 'That component is not in this revision'); const d = p.parts[c.part]; return { ...c, description: d.description, datasheet: d.datasheet, provenance: d.provenance, specs: d.specs ?? {}, pins: d.pins.filter(q => !q.hidden).map(q => ({ num: q.num, name: q.name, type: q.type, net: Object.values(p.nets).find(n => n.pins.some(k => k[0] === c.id && k[1] === q.num))?.name ?? '' })), findings: runErc(p).filter(f => f.components?.includes(c.id)) } })
   on('GET', '/projects/:id/firmware/:path', 'read', r => ({ content: P(r, 'read').firmware.files[r.m[2].replaceAll('~', '/')] ?? '' }))
   on('POST', '/projects/:id/layout', 'edit', async r => { const p = P(r, 'edit'), mode = String(r.body.mode ?? 'full'); if (mode === 'route') { const v = await job(p.id, 'route', 'Routing', q => pool.run('route', p, {}, q)); return { project: v.ops.length ? commit(r, v.ops, `Routed ${v.routed} connections`, p.rev) : p, failed: v.failed } } const v = await job(p.id, 'layout', 'Placing and routing', q => pool.run('layout', p, { keepOutline: !!r.body.keepOutline, seeds: r.body.seed ? [0, 101, 211, 307, 401, 503].map(k => Number(r.body.seed) + k) : undefined }, q)); return { project: commit(r, v.ops, `Laid out the board${v.open ? `, ${v.open} ${v.open === 1 ? 'connection' : 'connections'} still open` : ''}`, p.rev), failed: v.failed } })
+  /** Reads one typed line. `ops` have been applied; everything else is for the client to do. */
+  on('POST', '/projects/:id/command', 'read', r => { const p = P(r, 'read'), c = readCommand(p, String(r.body.text ?? ''), (r.body.picked as unknown as string[] | undefined) ?? []); if (!c) return { sentence: true }; if ('error' in c) throw new HttpError(400, c.error); const done = 'act' in c && c.act === 'tidy' ? { ops: layoutSchematic(p), say: 'Tidied the circuit' } : c; if (!('ops' in done)) return c; if (!r.s.scopes.includes('edit')) throw new HttpError(403, 'This device was not given permission to edit'); P(r, 'edit'); return { project: commit(r, done.ops, done.say), say: done.say } })
+  on('GET', '/commands', 'read', () => COMMANDS)
+  on('GET', '/projects/:id/measure', 'read', async r => pool.run('measure', P(r, 'read'), undefined as never))
+  on('POST', '/projects/:id/variant', 'read', async r => { const p = P(r, 'read'), goal = String(r.body.goal) as Goal, n = Math.floor(Number(r.body.n)); if (!['small', 'short', 'vias', 'cool'].includes(goal) || !(n >= 0 && n < 1e6)) throw new HttpError(400, 'Choose what to improve: small, short, vias or cool'); const v = await pool.run('variant', p, { goal, n }); return { ...v, rev: p.rev, score: score(v.measure, goal) } })
   on('POST', '/projects/:id/simulate', 'read', async r => { const p = P(r, 'read'); return job(p.id, 'simulate', 'Simulating', () => pool.run('simulate', p, r.body as never)) })
   on('POST', '/projects/:id/thermal', 'read', async r => { const p = P(r, 'read'); return pool.run('thermal', p, { ambient: Number(r.body.ambient ?? 25), extra: r.body.extra }) })
   on('GET', '/projects/:id/drop/:net', 'read', async r => await pool.run('ir', P(r, 'read'), { net: r.m[2] }) ?? { missing: true })
@@ -91,6 +103,8 @@ export function createApi(svc: Services, ai: Ai, send: Send) {
   // Library
   on('GET', '/parts', 'read', r => lib.search(r.q.get('q') ?? '', Math.min(100, +(r.q.get('limit') ?? 40)), r.q.get('lib') ?? undefined))
   on('GET', '/library', 'read', () => ({ ...lib.meta(), libraries: lib.libraries() }))
+  /** Pictures for a strip of feeder tape, for as many parts as fit on a screen. */
+  on('GET', '/tape', 'read', r => r.q.getAll('id').slice(0, 60).map(id => { const d = lib.part(id), f = d?.footprint ? lib.footprint(d.footprint) : undefined, s = d && symbolPrims(d, { x: 0, y: 0, rot: 0 }); return { id, name: d?.name ?? id, scene: f && partScene(f), symbol: s && { box: bounds(s, 1), prims: s, hits: [] } } }))
   on('GET', '/part/scene', 'read', r => { const d = lib.part(r.q.get('id') ?? ''); if (!d) throw new HttpError(404, 'The library has no such part'); const f = d.footprint ? lib.footprint(d.footprint) : undefined, a = symbolPrims(d, { x: 0, y: 0, rot: 0 }), b = f ? footprintPrims(f) : []; return { symbol: { box: bounds(a, 2), prims: a, hits: [] }, footprint: f && { box: bounds(b, 1), prims: b, hits: [] } } })
   on('GET', '/part', 'read', r => { const p = lib.part(r.q.get('id') ?? ''); if (!p) throw new HttpError(404, 'The library has no such part'); return { part: p, footprint: p.footprint ? lib.footprint(p.footprint) : undefined } })
   on('GET', '/footprints', 'read', r => lib.searchFootprints(r.q.get('q') ?? ''))

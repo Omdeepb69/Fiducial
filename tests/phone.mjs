@@ -9,8 +9,9 @@ import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync } from 'fflate'
 import puppeteer from 'puppeteer-core'
-import { start } from '../packages/server/src/server.ts'
 const root = resolve(fileURLToPath(import.meta.url), '../..'), out = join(root, 'dist/phone'), dir = mkdtempSync(join(tmpdir(), 'fiducial-')); if (!existsSync(join(out, 'engine/main.js'))) throw Error('Run node packages/phone/build.mjs first')
+// Its own cache, so that 3D models downloaded earlier do not give the computer better part heights than the phone.
+process.env.FIDUCIAL_CACHE = join(dir, 'cache'); const { start } = await import('../packages/server/src/server.ts')
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' }, CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self' data:; worker-src 'self'"
 
 // The Android side

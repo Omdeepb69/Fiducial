@@ -2,7 +2,7 @@
 
 ## Inside Fiducial
 
-Open a project, choose Ask, pick a specialist or a workflow, and say what should change. The agent reads the project with the same tools you have, edits a copy, runs the checks, and sends a proposal. You see each step, the reasons, and the checks before and after. Approve it, reject it, or look at it on the drawing first.
+Open a project and type into the command line under the drawing. A command such as `rotate R4 90` runs at once and needs no model. A sentence goes to an agent: the specialist for the view you are in, or another one or a workflow that you pick beside the line. The agent reads the project with the same tools you have, edits a copy, runs the checks, and sends a proposal. You see each step, the reasons, and the checks before and after. Approve it, reject it, or look at it on the drawing first.
 
 Under Settings you choose the model for each agent, set a daily limit in dollars or tokens and a limit on steps per run, and see what was spent. The limit starts at $5 a day and 30 steps. Keys are encrypted on disk and never sent back to the browser.
 
