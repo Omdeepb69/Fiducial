@@ -33,9 +33,11 @@ export function buildSpice(p: Project, s: SimSetup, values: Record<string, numbe
   }
   // Connectors and batteries become ideal supplies on the rails they feed.
   for (const n of Object.values(p.nets)) if (n.volts && !driven.has(n.id) && touched.has(n.id) && n.pins.some(([c]) => /^(J|BT)$/.test(p.parts[p.components[c].part].prefix)) && !n.pins.some(([c, q]) => p.parts[p.components[c].part].pins.find(x => x.num === q)?.type === 'power_out' && p.parts[p.components[c].part].spice?.kind === 'LDO')) { el.push(`v_ext_${nodes[n.id]} ${nodes[n.id]} 0 dc ${n.volts}`); approximations.push(`${n.name} is an ideal ${n.volts} V supply`) }
+  // A net without a path for steady current cannot be solved. ngspice then times out of a start-up run and reports half-charged capacitors, so each net leaks 100 Gohm to ground.
+  const leaks = [...[...touched].map(i => nodes[i]).filter(n => n !== '0'), ...Array.from({ length: nc }, (_, i) => `nc${i + 1}`)].map((n, i) => `r_leak${i} ${n} 0 1e11`)
   const P = s.params, cmd = s.kind === 'op' ? '.op' : s.kind === 'tran' ? `.tran ${P.step ?? '10u'} ${P.stop ?? '10m'}${P.start ? ` ${P.start}` : ''}${P.uic === 'yes' ? ' uic' : ''}` : s.kind === 'ac' ? `.ac dec ${P.points ?? '50'} ${P.from ?? '1'} ${P.to ?? '1meg'}` : s.kind === 'dc' ? `.dc ${P.source} ${P.from} ${P.to} ${P.step}` : `.noise v(${P.output}) ${P.source} dec ${P.points ?? '20'} ${P.from ?? '1'} ${P.to ?? '1meg'}`
   const safe = (s.extra ?? '').split('\n').filter(l => l.trim() && !/^\s*\.(include|inc|lib|control|exec|shell|end)\b/i.test(l))
-  return { netlist: [`${p.name.replace(/\n/g, ' ')} - ${s.name}`, ...el, ...models, ...safe, '.options rshunt=1e12', cmd, '.end'].join('\n'), nodes, approximations, skipped, components }
+  return { netlist: [`${p.name.replace(/\n/g, ' ')} - ${s.name}`, ...el, ...leaks, ...models, ...safe, cmd, '.end'].join('\n'), nodes, approximations, skipped, components }
 }
 /** Accepts "5", "5V", "SIN(0 1 1k)", "PULSE(...)", "AC 1". */
 function sourceValue(v: string) { const t = v.trim(); if (/^(sin|pulse|pwl|exp|sffm|am)\s*\(/i.test(t)) return /ac\s/i.test(t) ? t : `${t} ac 1`; if (/ac/i.test(t)) return t; const n = parseValue(t); return Number.isFinite(n) ? `dc ${n} ac 1` : 'dc 0 ac 1' }

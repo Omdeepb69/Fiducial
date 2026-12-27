@@ -4,14 +4,17 @@ import { parseValue } from '../../core/src/units.ts'
 import { rng } from '../../core/src/geometry.ts'
 
 type Raw = { dataType: 'real'; data: { name: string; type: string; values: number[] }[] } | { dataType: 'complex'; data: { name: string; type: string; values: { real: number; img: number }[] }[] }
-interface Engine { start(): Promise<void>; setNetList(s: string): void; runSim(): Promise<Raw>; getError(): string[] }
+interface Engine { start(): Promise<void>; setNetList(s: string): void; runSim(): Promise<Raw>; getError(): string[]; getInfo?(): string }
 let engine: Promise<Engine> | undefined
 const load = () => engine ??= import('eecircuit-engine').then(async m => { const e = new (m as unknown as { Simulation: new () => Engine }).Simulation(); await e.start(); return e })
 
+/** True when the last run could not solve the resting point directly. Slow nets may then not have settled. */
+let guessed = false
 async function run(netlist: string): Promise<Raw> {
-  const e = await load(); e.setNetList(netlist)
+  const e = await load(), seen = e.getInfo?.().length ?? 0; e.setNetList(netlist)
   let raw: Raw
   try { raw = await e.runSim() } catch (x) { engine = undefined; throw new Error(`ngspice stopped: ${(x as Error).message || e.getError?.().join('; ')}`) }
+  const info = e.getInfo?.() ?? ''; guessed = /Transient op finished/i.test(info.length > seen ? info.slice(seen) : info)
   const err = (e.getError?.() ?? []).filter(l => /error|singular|too small|abort/i.test(l))
   if (!raw?.data?.length || !raw.data[0].values.length) { engine = undefined; throw new Error(`ngspice returned no data. ${err.slice(0, 3).join(' ')}`.trim()) }
   return raw
@@ -38,7 +41,7 @@ export async function simulate(p: Project, req: SimRequest): Promise<SimResponse
   const t0 = Date.now(), deck = buildSpice(p, req.setup), names = new Map(Object.entries(deck.nodes).filter(([, v]) => v !== '0').map(([id, v]) => [v, p.nets[id].name]))
   const result = shape(await run(deck.netlist), req.setup, names)
   const measurements = Object.fromEntries(result.traces.map(t => [t.name, measure(t, req.setup.kind)]))
-  const out: SimResponse = { result, measurements, netlist: deck.netlist, approximations: deck.approximations, skipped: deck.skipped, ms: 0 }
+  const out: SimResponse = { result, measurements, netlist: deck.netlist, approximations: [...deck.approximations, ...(guessed ? ['ngspice could not solve the resting point directly. Nets with large capacitors may read too low.'] : [])], skipped: deck.skipped, ms: 0 }
   if (req.sweep) { out.family = []; for (const v of req.sweep.values.slice(0, 24)) { const r = shape(await run(buildSpice(p, req.setup, { [req.sweep.ref]: v }).netlist), req.setup, names); out.family.push({ label: String(v), traces: r.traces }) } }
   if (req.monteCarlo && req.setup.kind !== 'op') {
     const rand = rng(req.monteCarlo.seed ?? 1), gauss = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand()), parts = Object.values(p.components).filter(c => ['R', 'C', 'L'].includes(p.parts[c.part].spice?.kind ?? '')), all = new Map<string, number[]>(); out.family = []

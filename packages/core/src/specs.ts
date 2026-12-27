@@ -25,6 +25,8 @@ export const SHEETS: Sheet[] = [
     icc_active: { typ: 0.0092, max: 0.014, unit: 'A', page: 260, quote: 'Active 16MHz, VCC = 5V 9.2 14 mA' } } },
   { match: /^MCU_RaspberryPi:RP2040$/, manufacturer: 'Raspberry Pi', source: 'RP2040 datasheet', url: 'https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf', specs: {
     vcc: { min: 1.8, max: 3.3, unit: 'V', page: 150, quote: 'should be powered at a nominal voltage between 1.8 V and 3.3 V' } } },
+  { match: /^LED:WS2812B$/, manufacturer: 'Worldsemi', source: 'WS2812B datasheet', url: 'https://cdn-shop.adafruit.com/datasheets/WS2812B.pdf', specs: {
+    vcc: { min: 3.5, max: 5.3, unit: 'V', page: 2, quote: 'Power supply voltage VDD +3.5~+5.3 V' } } },
   { match: /^Sensor_Humidity:SHT4x$/, manufacturer: 'Sensirion', source: 'SHT4x datasheet', url: 'https://cdn-learn.adafruit.com/assets/assets/000/099/223/original/Sensirion_Humidity_Sensors_SHT4x_Datasheet.pdf', specs: {
     vcc: { min: 1.08, typ: 3.3, max: 3.6, unit: 'V', page: 7, quote: 'Supply voltage VDD 1.08 3.3 3.6 V' },
     icc_active: { typ: 0.00035, unit: 'A', page: 7, quote: 'Measurement - 350 - µA' } },
