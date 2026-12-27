@@ -1,6 +1,6 @@
 {
   "name": "fiducial",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "One shared hardware project model behind a desktop studio, web platform, Android app and MCP server.",
